@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+/* ============================================================================
+ * ClearPath Review — Institutional Light Theme & Print Stylesheet
+ * Palette: Linear / Ramp / Adclear institutional aesthetic
+ * ============================================================================ */
+
+:root {
+  --cp-canvas: #ffffff;
+  --cp-chrome: #f8fafc;
+  --cp-surface-subtle: #f1f5f9;
+  --cp-border: #e2e8f0;
+  --cp-border-strong: #cbd5e1;
+  --cp-ink: #0f172a;
+  --cp-ink-secondary: #334155;
+  --cp-ink-muted: #64748b;
+
+  /* Semantic risk & status palette (used exclusively for risk/status/focus) */
+  --cp-rose: #dc2626;
+  --cp-rose-bg: #fef2f2;
+  --cp-rose-border: #fecaca;
+  --cp-amber: #d97706;
+  --cp-amber-bg: #fffbeb;
+  --cp-amber-border: #fde68a;
+  --cp-emerald: #059669;
+  --cp-emerald-bg: #ecfdf5;
+  --cp-emerald-border: #a7f3d0;
+  --cp-blue: #2563eb;
+  --cp-blue-bg: #eff6ff;
+  --cp-blue-border: #bfdbfe;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
+    Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+html,
+body {
+  height: 100%;
+  overflow-x: clip;
+  background-color: var(--cp-canvas);
+  color: var(--cp-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Tabular numerals for APRs, SLAs, risk scores, char counts, hashes */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp hairline divider & institutional focus outlines */
+*:focus-visible {
+  outline: 2px solid var(--cp-blue);
+  outline-offset: 1px;
+}
+
+/* Subtle institutional scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* ============================================================================
+ * Print Stylesheet — Formal Regulatory Examiner Document (/audit/certificate)
+ * ============================================================================ */
+@media print {
+  @page {
+    size: letter portrait;
+    margin: 0.6in 0.65in;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 10.5pt !important;
+    line-height: 1.45 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-break-before {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  a {
+    color: #0f172a !important;
+    text-decoration: none !important;
+  }
+
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+  }
+
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  * {
+    box-shadow: none !important;
+  }
+}
