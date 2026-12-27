@@ -32,6 +32,7 @@ import type {
   PartnerPortalPlacementDTO,
 } from '@/lib/domain/types';
 import { mapRateCardRowToDTO } from '@/lib/engine/rate-card';
+import { interpolateDisclosuresWithRateCards } from '@/lib/policy/interpolate-disclosure';
 import { safeJsonParse } from '@/lib/utils';
 
 export const runtime = 'nodejs';
@@ -137,7 +138,10 @@ export async function GET(
     const rulesById = new Map(ruleRows.map((r) => [r.id, r]));
     const assetsById = new Map(partnerAssets.map((a) => [a.id, a]));
     const partnerMap = new Map([[partner.id, partner]]);
-    const allDisclosures = disclosureRows.map((d) => mapDisclosureRowToDTO(d));
+    const allDisclosures = interpolateDisclosuresWithRateCards(
+      disclosureRows.map((d) => mapDisclosureRowToDTO(d)),
+      rateCardRows,
+    );
 
     const placements: PartnerPortalPlacementDTO[] = partnerAssets.map(
       (asset) => {
