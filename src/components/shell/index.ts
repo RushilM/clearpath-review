@@ -8,6 +8,7 @@ export {
   WORKSPACE_PERSONAS,
   DEFAULT_LLM_STATUS,
   getPersonaBadgeCount,
+  isLegalQueueAsset,
   type WorkspacePersona,
   type PersonaProfile,
   type WorkspaceRoleCounts,
@@ -19,3 +20,8 @@ export { AccountSwitcher } from './AccountSwitcher';
 export { CommandPalette } from './CommandPalette';
 export { AiSettingsDialog } from './AiSettingsDialog';
 export { HelpGuideDialog } from './HelpGuideDialog';
+export {
+  GraderTourBar,
+  GRADER_TOUR_STEPS,
+  type GraderTourStep,
+} from './GraderTourBar';

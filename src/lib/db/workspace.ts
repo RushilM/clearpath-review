@@ -3,6 +3,11 @@ import type { Client } from '@libsql/client';
 import { and, eq, lt, ne } from 'drizzle-orm';
 import type { NextResponse } from 'next/server';
 import {
+  parseCookieHeader,
+  shouldUseSecureCookie,
+  type CookieReadableRequest,
+} from '@/lib/security/cookies';
+import {
   db as defaultDb,
   ensureDbSchema,
   libsqlClient as defaultClient,
@@ -27,9 +32,11 @@ import { seedWorkspace as defaultSeedWorkspace } from './seed';
 
 // ============================================================================
 // ClearPath Review — Multi-Evaluator Workspace Isolation (`cp_ws_id`)
-// Every browser session gets an isolated workspace_id with automatic seeding
-// and opportunistic 24-hour stale workspace cleanup.
+// Every browser session gets an isolated workspace_id seeded atomically inside
+// a single DB transaction, with transactional 24-hour stale workspace cleanup.
 // ============================================================================
+
+export { shouldUseSecureCookie, type CookieReadableRequest };
 
 export const WORKSPACE_COOKIE_NAME = 'cp_ws_id';
 export const DEFAULT_WORKSPACE_ID = 'default';
@@ -56,60 +63,6 @@ export function registerWorkspaceSeeder(seeder: WorkspaceSeederFn | null): void 
 
 export function isValidWorkspaceId(value: string | null | undefined): value is string {
   return typeof value === 'string' && VALID_WORKSPACE_ID_REGEX.test(value);
-}
-
-function parseCookieHeader(cookieHeader: string | null, name: string): string | null {
-  if (!cookieHeader) return null;
-  const parts = cookieHeader.split(';');
-  for (const part of parts) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const key = part.slice(0, idx).trim();
-    if (key === name) {
-      const rawVal = part.slice(idx + 1).trim();
-      try {
-        return decodeURIComponent(rawVal);
-      } catch {
-        return rawVal;
-      }
-    }
-  }
-  return null;
-}
-
-export type CookieReadableRequest =
-  | Request
-  | {
-      url?: string;
-      cookies?: { get(name: string): { value: string } | undefined };
-      headers?: { get(name: string): string | null };
-    };
-
-/**
- * Determines whether cookies should set the `Secure` attribute based on the
- * actual request transport (so local HTTP `next start` works while HTTPS/Vercel stays Secure).
- */
-export function shouldUseSecureCookie(request?: CookieReadableRequest): boolean {
-  if (request) {
-    if ('headers' in request && request.headers && typeof request.headers.get === 'function') {
-      const forwardedProto = request.headers.get('x-forwarded-proto');
-      if (forwardedProto) {
-        const primary = forwardedProto.split(',')[0]?.trim().toLowerCase();
-        if (primary === 'https') return true;
-        if (primary === 'http') return false;
-      }
-    }
-
-    if ('url' in request && typeof request.url === 'string') {
-      if (request.url.startsWith('https://')) return true;
-      if (request.url.startsWith('http://')) return false;
-    }
-  }
-
-  return (
-    Boolean(process.env.VERCEL) ||
-    process.env.APP_ORIGIN?.startsWith('https://') === true
-  );
 }
 
 /**
@@ -196,8 +149,8 @@ export async function deleteWorkspaceData(
 }
 
 /**
- * Deletes stale workspaces (and all scoped domain rows) older than ttlMs (default 24h).
- * Never prunes the 'default' workspace.
+ * Atomically deletes stale workspaces (and all scoped domain rows) older than
+ * ttlMs (default 24h) inside per-workspace transactions. Never prunes 'default'.
  */
 export async function pruneStaleWorkspaces(
   dbInstance: AppDb = defaultDb,
@@ -214,12 +167,44 @@ export async function pruneStaleWorkspaces(
       ),
     );
 
+  let pruned = 0;
   for (const row of staleRows) {
-    await deleteWorkspaceData(dbInstance, row.id);
-    await dbInstance.delete(workspaces).where(eq(workspaces.id, row.id));
+    await dbInstance.transaction(async (tx) => {
+      await deleteWorkspaceData(tx, row.id);
+      await tx.delete(workspaces).where(eq(workspaces.id, row.id));
+    });
+    pruned += 1;
   }
 
-  return staleRows.length;
+  return pruned;
+}
+
+/**
+ * Schedules transactional stale-workspace cleanup via Next.js 15 `after()` so
+ * Vercel Fluid Compute awaits completion after sending the response. Falls back
+ * safely outside a Next.js request scope (e.g., Vitest / scripts).
+ */
+async function scheduleOpportunisticPrune(dbInstance: AppDb): Promise<void> {
+  const task = () => pruneStaleWorkspaces(dbInstance).catch(() => {});
+  try {
+    const nextServer = await import('next/server');
+    if (typeof nextServer.after === 'function') {
+      nextServer.after(() => task());
+      return;
+    }
+  } catch {
+    // Outside Next.js request scope — fall back to detached non-blocking cleanup
+  }
+  void task();
+}
+
+function isTransientRaceError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('SQLITE_BUSY') ||
+    msg.includes('database is locked') ||
+    msg.includes('UNIQUE constraint failed')
+  );
 }
 
 const inflightEnsure = new Map<string, Promise<{ workspaceId: string; seeded: boolean }>>();
@@ -235,9 +220,9 @@ export interface EnsureWorkspaceOptions {
 }
 
 /**
- * Ensures DB schema exists, creates + seeds the workspace if new (deduplicating
- * concurrent first-load requests), updates last_seen_at, and triggers throttled
- * 24-hour stale workspace cleanup.
+ * Ensures DB schema exists, atomically creates + seeds the workspace if new
+ * (without prematurely committing an empty `workspaces` marker), updates
+ * last_seen_at, and triggers throttled transactional 24-hour stale cleanup.
  */
 export async function ensureWorkspace(
   workspaceId: string,
@@ -269,22 +254,59 @@ export async function ensureWorkspace(
     let seeded = false;
 
     if (!existing) {
-      await dbInstance
-        .insert(workspaces)
-        .values({
-          id: workspaceId,
-          createdAt: nowIso,
-          lastSeenAt: nowIso,
-        })
-        .onConflictDoNothing();
-
-      if (!options?.skipSeed) {
-        const seederFn =
-          options?.seeder ??
-          registeredSeeder ??
+      if (options?.skipSeed) {
+        await dbInstance
+          .insert(workspaces)
+          .values({
+            id: workspaceId,
+            createdAt: nowIso,
+            lastSeenAt: nowIso,
+          })
+          .onConflictDoNothing();
+      } else {
+        const customSeeder = options?.seeder ?? registeredSeeder;
+        const seederFn: WorkspaceSeederFn =
+          customSeeder ??
           ((d: AppDb, wsId: string) => defaultSeedWorkspace(d, wsId));
-        await seederFn(dbInstance, workspaceId);
-        seeded = true;
+
+        const invokeSeed = async (): Promise<boolean> => {
+          await seederFn(dbInstance, workspaceId);
+          // If a test supplied a custom seeder that didn't write `workspaces`,
+          // ensure the marker row exists after seeding completes.
+          if (customSeeder) {
+            await dbInstance
+              .insert(workspaces)
+              .values({
+                id: workspaceId,
+                createdAt: nowIso,
+                lastSeenAt: nowIso,
+              })
+              .onConflictDoNothing();
+          }
+          return true;
+        };
+
+        try {
+          seeded = await invokeSeed();
+        } catch (err) {
+          if (!isTransientRaceError(err)) {
+            throw err;
+          }
+
+          // Check whether a peer serverless instance just completed the atomic seed
+          const [peerRow] = await dbInstance
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .limit(1);
+
+          if (peerRow) {
+            seeded = false;
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            seeded = await invokeSeed();
+          }
+        }
       }
 
       lastSeenCache.set(workspaceId, nowMs);
@@ -301,8 +323,7 @@ export async function ensureWorkspace(
 
     if (!options?.skipPrune && nowMs - lastPruneEpochMs >= PRUNE_THROTTLE_MS) {
       lastPruneEpochMs = nowMs;
-      // Opportunistic cleanup; never block or fail the active user request
-      void pruneStaleWorkspaces(dbInstance).catch(() => {});
+      await scheduleOpportunisticPrune(dbInstance);
     }
 
     return { workspaceId, seeded };

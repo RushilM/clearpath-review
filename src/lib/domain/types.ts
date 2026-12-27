@@ -129,6 +129,11 @@ export const ExtractedClaimsSchema = z.object({
 
 export type ExtractedClaims = z.infer<typeof ExtractedClaimsSchema>;
 
+export const MAX_RAW_CONTENT_CHARS = 100_000;
+export const MAX_CSV_CHARS = 250_000;
+export const MAX_CSV_ROWS = 100;
+export const MAX_CUSTOM_PATTERN_CHARS = 200;
+
 export const HiddenArtifactKindSchema = z.enum([
   'HTML_COMMENT',
   'CSS_HIDDEN',
@@ -136,6 +141,7 @@ export const HiddenArtifactKindSchema = z.enum([
   'LOW_CONTRAST',
   'ZERO_WIDTH_UNICODE',
   'UNICODE_TAG_SMUGGLING',
+  'UNICODE_CONFUSABLE',
   'SUSPICIOUS_OVERRIDE',
 ]);
 
@@ -162,6 +168,11 @@ export const SecurityTelemetrySchema = z.object({
   engineDurationMs: z.number().nonnegative(),
   degradedFallbackReason: z.string().nullable().optional(),
   hiddenArtifacts: z.array(HiddenArtifactSchema).default([]),
+  spotlightNonce: z.string().nullable().optional(),
+  deterministicFloorApplied: z.number().min(0).max(100).nullable().optional(),
+  visibleExcerpt: z.string().nullable().optional(),
+  rawSnippet: z.string().nullable().optional(),
+  modelPolicy: z.string().nullable().optional(),
 });
 
 export type SecurityTelemetry = z.infer<typeof SecurityTelemetrySchema>;
@@ -626,16 +637,105 @@ export interface AuditPacketDTO {
   auditEvents: AuditEventDTO[];
 }
 
-export const AnalyzeRequestSchema = z.object({
-  mode: z.enum(['preflight', 'full']).default('preflight'),
+export const CustomRulePatternSchema = z
+  .string()
+  .trim()
+  .min(1, 'Pattern is required.')
+  .max(
+    MAX_CUSTOM_PATTERN_CHARS,
+    `Pattern must not exceed ${MAX_CUSTOM_PATTERN_CHARS} characters.`,
+  );
+
+export const CreateAssetRequestSchema = z.object({
+  title: z.string().trim().min(1, 'Asset title is required.').max(240),
   product: ProductSchema,
   channel: ChannelSchema,
   contentFormat: ContentFormatSchema.default('PLAIN_TEXT'),
-  rawContent: z.string().min(1, 'Content is required'),
-  title: z.string().optional(),
+  rawContent: z
+    .string()
+    .trim()
+    .min(1, 'Marketing copy is required.')
+    .max(
+      MAX_RAW_CONTENT_CHARS,
+      `Marketing copy exceeds ${MAX_RAW_CONTENT_CHARS.toLocaleString('en-US')}-character limit.`,
+    ),
   affiliatePartnerId: z.string().nullable().optional(),
+  expiresAt: z.string().nullable().optional(),
+  actorName: z.string().trim().min(1).default('Alex Rivera'),
+  actorRole: ActorRoleSchema.default('MARKETER'),
   metadata: AssetMetadataSchema.optional(),
+  channelFields: ChannelFieldsSchema.optional(),
+  analysisMode: z.enum(['preflight', 'full']).optional().default('full'),
 });
+
+export type CreateAssetRequest = z.infer<typeof CreateAssetRequestSchema>;
+
+export const PartnerSubmitCopySchema = z.object({
+  assetId: z.string().trim().min(1, 'assetId is required'),
+  updatedCopy: z
+    .string()
+    .trim()
+    .min(1, 'updatedCopy is required')
+    .max(
+      MAX_RAW_CONTENT_CHARS,
+      `Updated copy exceeds ${MAX_RAW_CONTENT_CHARS.toLocaleString('en-US')}-character limit.`,
+    ),
+  submittedByEmail: z.string().trim().email().optional().or(z.literal('')),
+  note: z.string().trim().max(2000).optional(),
+});
+
+export const ImportCsvPayloadSchema = z.object({
+  csvText: z
+    .string()
+    .min(1, 'CSV content is required.')
+    .max(
+      MAX_CSV_CHARS,
+      `CSV content exceeds ${MAX_CSV_CHARS.toLocaleString('en-US')}-character limit.`,
+    ),
+  commit: z.boolean().optional().default(false),
+  actorName: z.string().trim().min(1).optional().default('Maya Patel'),
+  actorRole: ActorRoleSchema.optional().default('COMPLIANCE_REVIEWER'),
+});
+
+export const ParseEmailPayloadSchema = z.object({
+  rawEmail: z
+    .string()
+    .trim()
+    .min(1, 'Raw email text is required.')
+    .max(
+      MAX_RAW_CONTENT_CHARS,
+      `Email content exceeds ${MAX_RAW_CONTENT_CHARS.toLocaleString('en-US')}-character limit.`,
+    ),
+});
+
+export const AnalyzeRequestSchema = z
+  .object({
+    mode: z.enum(['preflight', 'full']).default('preflight'),
+    product: ProductSchema,
+    channel: ChannelSchema,
+    contentFormat: ContentFormatSchema.default('PLAIN_TEXT'),
+    rawContent: z
+      .string()
+      .max(
+        MAX_RAW_CONTENT_CHARS,
+        `Content exceeds ${MAX_RAW_CONTENT_CHARS.toLocaleString('en-US')}-character limit.`,
+      )
+      .default(''),
+    title: z.string().max(240).optional(),
+    affiliatePartnerId: z.string().nullable().optional(),
+    metadata: AssetMetadataSchema.optional(),
+    sourceUrl: z.string().trim().max(2048).optional(),
+    persistToAssetId: z.string().trim().min(1).max(120).optional(),
+  })
+  .refine(
+    (data) =>
+      data.rawContent.trim().length > 0 ||
+      Boolean(data.sourceUrl && data.sourceUrl.trim().length > 0),
+    {
+      message: 'Content or sourceUrl is required',
+      path: ['rawContent'],
+    },
+  );
 
 export type AnalyzeRequest = z.infer<typeof AnalyzeRequestSchema>;
 

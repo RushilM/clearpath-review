@@ -11,6 +11,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { CHANNEL_LABELS, PRODUCT_LABELS } from '@/lib/domain/enums';
+import { formatDisplayPartnerUrl } from '@/lib/domain/rewrite-guard';
 import type { AssetSummaryDTO, AssetVersionDTO } from '@/lib/domain/types';
 import { cn, formatDateShort } from '@/lib/utils';
 import { StatusDot } from '@/components/ui';
@@ -475,9 +476,9 @@ export function ChannelPreview({
                   <div className="flex items-center gap-2 min-w-0 text-ink-secondary">
                     <Globe className="h-3.5 w-3.5 text-ink-tertiary shrink-0" />
                     <span className="truncate">
-                      {cf?.monitoredUrl ||
-                        asset.metadata?.sourceUrl ||
-                        'https://clearpathfinancial.com/products'}
+                      {formatDisplayPartnerUrl(
+                        cf?.monitoredUrl || asset.metadata?.sourceUrl,
+                      ) || 'https://clearpathfinancial.com/products'}
                     </span>
                   </div>
                   <StatusDot

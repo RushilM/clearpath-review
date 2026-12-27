@@ -35,6 +35,7 @@ import {
   type NewRateCardEntryRow,
   type RateCardEntryRow,
 } from '@/lib/db/schema';
+import { computeAmortizedMonthlyPayment } from '@/lib/policy/interpolate-disclosure';
 import { computePartnerHealthScore, computeRiskAndRouting } from './scoring';
 
 // ============================================================================
@@ -545,9 +546,30 @@ export function evaluateRateCardDrift(
     }
   }
 
-  // 2. Single APR check (below floor or above ceiling)
+  const isArmCopy = /\b(?:ARM|adjustable|5\/1|7\/1|5\/6|7\/6|step[- ]rate)\b/i.test(
+    canonicalText,
+  );
+
+  // 2. Single APR check (below floor, above ceiling, single-rate product mismatch,
+  //    or floor-anchored "as low as / from / starting at X% APR" downward drift)
   for (const single of singleAprs) {
     let reason: string | null = null;
+    const prefixWindow = canonicalText.slice(
+      Math.max(0, single.start - 32),
+      single.start + single.raw.length,
+    );
+    const isFloorAnchoredClaim =
+      /\b(?:as\s+low\s+as|starting\s+at|rates?\s+from|from)\s+\d{1,2}(?:\.\d{1,2})?%\s*(?:fixed\s+|variable\s+)?(?:APR|Annual\s+Percentage\s+Rate)\b/i.test(
+        prefixWindow,
+      ) ||
+      /\b(?:APR|Annual\s+Percentage\s+Rate)\s+(?:as\s+low\s+as|starting\s+at|from)\s+\d{1,2}(?:\.\d{1,2})?%/i.test(
+        prefixWindow,
+      );
+    const isSingleRateProduct =
+      (product === Product.MORTGAGE_PREQUAL && !isArmCopy) ||
+      maxApr === null ||
+      maxApr === undefined;
+
     if (minApr !== null && minApr !== undefined && single.value < minApr - 0.001) {
       reason = `Advertised ${formatPct(single.value)} APR is below live ${rateCardEntry.id} v${rateCardEntry.version} floor (${formatPct(minApr)} APR).`;
     } else if (
@@ -556,10 +578,23 @@ export function evaluateRateCardDrift(
       single.value > maxApr + 0.001
     ) {
       reason = `Advertised ${formatPct(single.value)} APR exceeds live ${rateCardEntry.id} v${rateCardEntry.version} ceiling (${formatPct(maxApr)} APR).`;
+    } else if (
+      isSingleRateProduct &&
+      minApr !== null &&
+      minApr !== undefined &&
+      Math.abs(single.value - minApr) > 0.005
+    ) {
+      reason = `Advertised ${formatPct(single.value)} APR diverges from live ${rateCardEntry.id} v${rateCardEntry.version} published rate (${formatPct(minApr)} APR).`;
+    } else if (
+      isFloorAnchoredClaim &&
+      minApr !== null &&
+      minApr !== undefined &&
+      Math.abs(single.value - minApr) > 0.005
+    ) {
+      reason = `Floor-anchored "${single.raw}" claim diverges from live ${rateCardEntry.id} v${rateCardEntry.version} minimum (${formatPct(minApr)} APR).`;
     }
 
     if (reason) {
-
       return {
         quotedValue: single.raw,
         expectedValue: expectedAprRangeStr,
@@ -579,7 +614,9 @@ export function evaluateRateCardDrift(
           suggestedRewrite:
             product === Product.MORTGAGE_PREQUAL && minApr != null
               ? `${formatPct(minApr)} APR`
-              : expectedAprRangeStr,
+              : isFloorAnchoredClaim && minApr != null
+                ? `${formatPct(minApr)} APR`
+                : expectedAprRangeStr,
           recommendedDisclosureId:
             product === Product.PERSONAL_LOAN
               ? 'DISC-PL-RANGE'
@@ -599,9 +636,6 @@ export function evaluateRateCardDrift(
   }
 
   // 3. Mortgage 30-Yr Fixed base interest rate check (skip ARM/adjustable starter rates)
-  const isArmCopy = /\b(?:ARM|adjustable|5\/1|7\/1|5\/6|7\/6|step[- ]rate)\b/i.test(
-    canonicalText,
-  );
   if (
     product === Product.MORTGAGE_PREQUAL &&
     !isArmCopy &&
@@ -797,6 +831,179 @@ export function evaluateRateCardDrift(
     }
   }
 
+  // 5b. Representative monthly payment amortization accuracy check (>$0.50 drift)
+  // Evaluates payment math when copy quotes an APR/representative payment with
+  // principal & term (or matches rate card repLoanAmount/repTermMonths).
+  if (
+    !isArmCopy &&
+    (product === Product.PERSONAL_LOAN || product === Product.MORTGAGE_PREQUAL) &&
+    claims.monthlyPayments.length > 0 &&
+    claims.loanAmounts.length > 0 &&
+    claims.termMonths.length > 0
+  ) {
+    const hasRepresentativePaymentContext =
+      claims.hasAprLabel ||
+      /\b(?:monthly\s+(?:P&I\s+)?payments?\s+of|representative\s+example|example:)\b/i.test(
+        canonicalText,
+      );
+
+    if (hasRepresentativePaymentContext) {
+      const paymentMatches: Array<{
+        value: number;
+        raw: string;
+        start: number;
+        end: number;
+      }> = [];
+      const pmtPatterns = [
+        /\$(\d[\d,]*(?:\.\d{2})?)\s*(?:\/\s*(?:mo|month)\b|per\s+month\b)/gi,
+        /monthly\s+(?:P&I\s+)?payments?\s+of\s+\$(\d[\d,]*(?:\.\d{2})?)/gi,
+      ];
+      for (const regex of pmtPatterns) {
+        let pm: RegExpExecArray | null;
+        while ((pm = regex.exec(canonicalText)) !== null) {
+          const val = parseFloat(pm[1].replace(/,/g, ''));
+          if (Number.isFinite(val) && val > 0) {
+            paymentMatches.push({
+              value: val,
+              raw: pm[0],
+              start: pm.index,
+              end: pm.index + pm[0].length,
+            });
+          }
+        }
+      }
+
+      const defaultRateForCalc =
+        product === Product.MORTGAGE_PREQUAL
+          ? (rateCardEntry.baseRate ?? rateCardEntry.minApr)
+          : rateCardEntry.minApr;
+
+      if (defaultRateForCalc !== null && defaultRateForCalc !== undefined) {
+        for (const pmt of paymentMatches) {
+          const nearbyBefore = canonicalText.slice(
+            Math.max(0, pmt.start - 180),
+            pmt.start,
+          );
+          const nearbyAfter = canonicalText.slice(
+            pmt.end,
+            Math.min(canonicalText.length, pmt.end + 90),
+          );
+          const localWindow = `${nearbyBefore} ${nearbyAfter}`;
+          const localClaims = extractClaimsFromText(localWindow);
+
+          const candidatePrincipals =
+            localClaims.loanAmounts.length > 0
+              ? localClaims.loanAmounts
+              : claims.loanAmounts;
+          const candidateTerms =
+            localClaims.termMonths.length > 0
+              ? localClaims.termMonths
+              : claims.termMonths;
+
+          // Pick closest/last principal & term in context (or exact repLoanAmount/repTermMonths match)
+          const matchesRepExample =
+            rateCardEntry.repLoanAmount != null &&
+            rateCardEntry.repTermMonths != null &&
+            candidatePrincipals.includes(rateCardEntry.repLoanAmount) &&
+            candidateTerms.includes(rateCardEntry.repTermMonths);
+
+          const principal = matchesRepExample
+            ? rateCardEntry.repLoanAmount!
+            : candidatePrincipals[candidatePrincipals.length - 1];
+          const termMonths = matchesRepExample
+            ? rateCardEntry.repTermMonths!
+            : candidateTerms[candidateTerms.length - 1];
+
+          // Allow valid explicit rates within live [minApr, maxApr] if quoted locally
+          const localRates =
+            product === Product.MORTGAGE_PREQUAL
+              ? [defaultRateForCalc]
+              : [
+                  defaultRateForCalc,
+                  ...localClaims.aprs.filter(
+                    (a) =>
+                      minApr != null &&
+                      a >= minApr - 0.005 &&
+                      (maxApr == null || a <= maxApr + 0.005),
+                  ),
+                ];
+
+          const bestMatchDiff = Math.min(
+            ...localRates.map((rate) => {
+              const computed = computeAmortizedMonthlyPayment(
+                principal,
+                rate,
+                termMonths,
+              );
+              return Math.abs(pmt.value - computed);
+            }),
+          );
+
+          const expectedPmt =
+            matchesRepExample &&
+            rateCardEntry.repMonthlyPayment != null &&
+            Math.abs(
+              rateCardEntry.repMonthlyPayment -
+                computeAmortizedMonthlyPayment(
+                  principal,
+                  defaultRateForCalc,
+                  termMonths,
+                ),
+            ) <= 0.5
+              ? rateCardEntry.repMonthlyPayment
+              : computeAmortizedMonthlyPayment(
+                  principal,
+                  defaultRateForCalc,
+                  termMonths,
+                );
+
+          if (bestMatchDiff > 0.5 && expectedPmt > 0) {
+            const expectedFormatted = `$${expectedPmt.toLocaleString('en-US', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}`;
+            const reason = `Advertised monthly payment (${pmt.raw}) diverges from amortized payment (${expectedFormatted}/mo) for $${principal.toLocaleString('en-US')} over ${termMonths} months at live ${rateCardEntry.id} v${rateCardEntry.version} (${formatPct(defaultRateForCalc)}).`;
+
+            return {
+              quotedValue: pmt.raw,
+              expectedValue: `${expectedFormatted}/mo`,
+              reason,
+              finding: {
+                ruleId: 'RATE-DRIFT-01',
+                ruleName: 'Live Rate-Card Divergence',
+                ruleDomain: RuleDomain.RATE_INTEGRITY,
+                source: FindingSource.RATE_CARD_ENGINE,
+                severity: Severity.CRITICAL,
+                title: `Stale monthly payment (${pmt.raw}) conflicts with live rate card math`,
+                explanation: `${reason} Update representative payment examples whenever rates change under 12 CFR § 1026.24(a)/(d).`,
+                statutoryCitation: RATE_DRIFT_CITATION,
+                exactQuote: pmt.raw,
+                spanStart: pmt.start,
+                spanEnd: pmt.end,
+                suggestedRewrite: /monthly\s+(?:P&I\s+)?payments?\s+of/i.test(
+                  pmt.raw,
+                )
+                  ? pmt.raw.replace(/\$\d[\d,]*(?:\.\d{2})?/, expectedFormatted)
+                  : `${expectedFormatted}/mo`,
+                recommendedDisclosureId:
+                  product === Product.MORTGAGE_PREQUAL
+                    ? 'DISC-MTG-ESCROW'
+                    : 'DISC-PL-ORIG-FEE',
+                quarantinedPayload: null,
+                status: FindingStatus.OPEN,
+                dismissRationaleCode: null,
+                dismissRationaleNote: null,
+                dismissedBy: null,
+                dismissedByRole: null,
+                dismissedAt: null,
+              },
+            };
+          }
+        }
+      }
+    }
+  }
+
   // 6. Expired promotional offer check
   if (
     rateCardEntry.promoExpiresAt &&
@@ -847,18 +1054,6 @@ export function evaluateRateCardDrift(
 // ----------------------------------------------------------------------------
 // Rate-Card Blast Radius Preview & Atomic Execution
 // ----------------------------------------------------------------------------
-
-function computeAmortizedMonthlyPayment(
-  principal: number,
-  annualRatePct: number,
-  termMonths: number,
-): number {
-  if (principal <= 0 || termMonths <= 0) return 0;
-  const r = annualRatePct / 100 / 12;
-  if (r <= 0) return Number((principal / termMonths).toFixed(2));
-  const payment = (principal * r) / (1 - Math.pow(1 + r, -termMonths));
-  return Number(payment.toFixed(2));
-}
 
 function buildNextRateCardRow(
   current: RateCardEntryRow,

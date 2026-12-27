@@ -1,19 +1,13 @@
 import { and, eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
 import {
-  ActorRoleSchema,
   AssetStatus,
   AuditEventType,
-  ChannelSchema,
-  ContentFormatSchema,
-  ProductSchema,
   RiskTier,
 } from '@/lib/domain/enums';
 import { computeSlaDueAt } from '@/lib/domain/state-machine';
 import {
-  AssetMetadataSchema,
-  ChannelFieldsSchema,
+  CreateAssetRequestSchema,
   type AssetMetadata,
 } from '@/lib/domain/types';
 import { appendAuditEvent } from '@/lib/db/audit';
@@ -21,6 +15,7 @@ import { db } from '@/lib/db/client';
 import { affiliatePartners, assetVersions, assets } from '@/lib/db/schema';
 import { resolveWorkspaceForRequest } from '@/lib/db/workspace';
 import { runComplianceAnalysis } from '@/lib/engine/analyzer';
+import { isTier0QaSample } from '@/lib/security/crypto';
 import {
   addDaysIso,
   formatAssetCode,
@@ -34,21 +29,7 @@ import {
 } from '@/app/api/assets/_helpers';
 
 export const runtime = 'nodejs';
-
-const CreateAssetRequestSchema = z.object({
-  title: z.string().trim().min(1, 'Asset title is required.').max(240),
-  product: ProductSchema,
-  channel: ChannelSchema,
-  contentFormat: ContentFormatSchema.default('PLAIN_TEXT'),
-  rawContent: z.string().trim().min(1, 'Marketing copy is required.'),
-  affiliatePartnerId: z.string().nullable().optional(),
-  expiresAt: z.string().nullable().optional(),
-  actorName: z.string().trim().min(1).default('Alex Rivera'),
-  actorRole: ActorRoleSchema.default('MARKETER'),
-  metadata: AssetMetadataSchema.optional(),
-  channelFields: ChannelFieldsSchema.optional(),
-  analysisMode: z.enum(['preflight', 'full']).optional().default('preflight'),
-});
+export const maxDuration = 30;
 
 function parseOptionalIsoDate(raw: string | null | undefined): string | null {
   if (!raw || !raw.trim()) return null;
@@ -152,11 +133,7 @@ export async function POST(request: Request) {
       parseOptionalIsoDate(mergedMetadata.offerExpiresAt) ??
       addDaysIso(now, 90);
 
-    const nextSeq = await getNextAssetSequenceNumber(db, workspaceId);
-    const assetCode = formatAssetCode(nextSeq);
-    const assetId = assetCode;
-    const versionId = `VER-${assetCode}-V1`;
-
+    // Run full Hybrid AI / deterministic compliance analysis outside DB write lock
     const analysis = await runComplianceAnalysis({
       mode: input.analysisMode,
       product: input.product,
@@ -165,7 +142,6 @@ export async function POST(request: Request) {
       rawContent: input.rawContent,
       metadata: mergedMetadata,
       channelFields: mergedMetadata.channelFields ?? null,
-      assetId,
       expiresAt: resolvedExpiresAt,
       affiliatePartner: partnerRow,
       affiliatePartnerId: partnerRow?.id ?? null,
@@ -180,12 +156,6 @@ export async function POST(request: Request) {
         ? AssetStatus.ESCALATED_LEGAL
         : AssetStatus.IN_REVIEW;
 
-    const assignedReviewer = await pickLeastLoadedReviewer(
-      db,
-      workspaceId,
-      analysis.riskTier,
-    );
-
     const slaDueAt = computeSlaDueAt(
       {
         riskTier: analysis.riskTier,
@@ -195,123 +165,167 @@ export async function POST(request: Request) {
       now,
     ).toISOString();
 
-    await db.transaction(async (tx) => {
-      await tx.insert(assets).values({
-        workspaceId,
-        id: assetId,
-        assetCode,
-        title: input.title,
-        product: input.product,
-        channel: input.channel,
-        contentFormat: input.contentFormat,
-        status: initialStatus,
-        riskScore: analysis.riskScore,
-        riskTier: analysis.riskTier,
-        affiliatePartnerId: partnerRow?.id ?? null,
-        assignedTo: assignedReviewer?.id ?? null,
-        currentVersionId: versionId,
-        approvedVersionId: null,
-        cleanPassBadge: analysis.cleanPassBadge,
-        slaDueAt,
-        slaPausedAt: null,
-        expiresAt: resolvedExpiresAt,
-        submittedAt: nowIso,
-        approvedAt: null,
-        approvedBy: null,
-        firstPassApproved: false,
-        revisionCount: 0,
-        qaAuditSample: analysis.qaAuditSample,
-        metadataJson: JSON.stringify(mergedMetadata),
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
+    let createdAssetId = '';
+    let createdAssetCode = '';
 
-      await tx.insert(assetVersions).values({
-        workspaceId,
-        id: versionId,
-        assetId,
-        versionNumber: 1,
-        rawContent: input.rawContent,
-        canonicalText: analysis.canonicalText,
-        contentFormat: input.contentFormat,
-        contentSha256: analysis.contentSha256,
-        extractedClaimsJson: JSON.stringify(analysis.extractedClaims),
-        engineMode: analysis.engineMode,
-        riskScore: analysis.riskScore,
-        riskTier: analysis.riskTier,
-        rateCardSnapshotJson: analysis.rateCardUsed
-          ? JSON.stringify(analysis.rateCardUsed)
-          : null,
-        deltaSummaryJson: null,
-        securityTelemetryJson: JSON.stringify(analysis.securityTelemetry),
-        submittedBy: input.actorName,
-        createdAt: nowIso,
-      });
-
-      await insertDraftFindings(
-        tx,
-        workspaceId,
-        assetId,
-        versionId,
-        analysis.findings,
-        nowIso,
+    const isRetryableWriteErr = (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message : String(err);
+      return (
+        msg.includes('SQLITE_BUSY') ||
+        msg.includes('database is locked') ||
+        msg.includes('UNIQUE constraint failed')
       );
+    };
 
-      await appendAuditEvent(tx, workspaceId, {
-        eventType: AuditEventType.ASSET_CREATED,
-        actorName: input.actorName,
-        actorRole: input.actorRole,
-        entityType: 'asset',
-        entityId: assetId,
-        assetId,
-        summary: `Created ${assetCode} (${input.title}) and routed to ${initialStatus} (${analysis.riskTier}, assigned to ${assignedReviewer?.name ?? 'Unassigned'}).`,
-        payload: {
-          assetCode,
-          versionId,
-          product: input.product,
-          channel: input.channel,
-          contentFormat: input.contentFormat,
-          affiliatePartnerId: partnerRow?.id ?? null,
-          assignedTo: assignedReviewer?.id ?? null,
-          initialStatus,
-          slaDueAt,
-          submissionType: mergedMetadata.submissionType ?? 'INTERNAL',
-        },
-        createdAt: nowIso,
-      });
+    const maxWriteAttempts = 5;
+    for (let attempt = 1; attempt <= maxWriteAttempts; attempt += 1) {
+      try {
+        await db.transaction(async (tx) => {
+          // Allocate sequence number & reviewer inside the write transaction to prevent PK races
+          const nextSeq = await getNextAssetSequenceNumber(tx, workspaceId);
+          const assetCode = formatAssetCode(nextSeq);
+          const assetId = assetCode;
+          const versionId = `VER-${assetCode}-V1`;
 
-      await appendAuditEvent(tx, workspaceId, {
-        eventType: AuditEventType.ASSET_ANALYZED,
-        actorName: input.actorName,
-        actorRole: input.actorRole,
-        entityType: 'asset_version',
-        entityId: versionId,
-        assetId,
-        summary: `Completed ${analysis.engineMode} compliance scan on ${assetCode} v1: ${analysis.findings.length} finding(s), Risk Score ${analysis.riskScore}/100 (${analysis.riskTier}).`,
-        payload: {
-          assetCode,
-          versionId,
-          versionNumber: 1,
-          engineMode: analysis.engineMode,
-          contentSha256: analysis.contentSha256,
-          riskScore: analysis.riskScore,
-          riskTier: analysis.riskTier,
-          findingCount: analysis.findings.length,
-          ruleIds: analysis.findings.map((f) => f.ruleId),
-          cleanPassBadge: analysis.cleanPassBadge,
-          rateCardId: analysis.rateCardUsed?.id ?? null,
-          rateCardVersion: analysis.rateCardUsed?.version ?? null,
-        },
-      });
-    });
+          createdAssetId = assetId;
+          createdAssetCode = assetCode;
 
-    const summary = await loadAssetSummaryById(db, workspaceId, assetId);
+          const assignedReviewer = await pickLeastLoadedReviewer(
+            tx,
+            workspaceId,
+            analysis.riskTier,
+          );
+
+          const qaAuditSample =
+            analysis.riskTier === RiskTier.TIER_0_FAST_TRACK
+              ? isTier0QaSample(assetId, 5)
+              : false;
+
+          await tx.insert(assets).values({
+            workspaceId,
+            id: assetId,
+            assetCode,
+            title: input.title,
+            product: input.product,
+            channel: input.channel,
+            contentFormat: input.contentFormat,
+            status: initialStatus,
+            riskScore: analysis.riskScore,
+            riskTier: analysis.riskTier,
+            affiliatePartnerId: partnerRow?.id ?? null,
+            assignedTo: assignedReviewer?.id ?? null,
+            currentVersionId: versionId,
+            approvedVersionId: null,
+            cleanPassBadge: analysis.cleanPassBadge,
+            slaDueAt,
+            slaPausedAt: null,
+            expiresAt: resolvedExpiresAt,
+            submittedAt: nowIso,
+            approvedAt: null,
+            approvedBy: null,
+            firstPassApproved: false,
+            revisionCount: 0,
+            qaAuditSample,
+            metadataJson: JSON.stringify(mergedMetadata),
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+
+          await tx.insert(assetVersions).values({
+            workspaceId,
+            id: versionId,
+            assetId,
+            versionNumber: 1,
+            rawContent: input.rawContent,
+            canonicalText: analysis.canonicalText,
+            contentFormat: input.contentFormat,
+            contentSha256: analysis.contentSha256,
+            extractedClaimsJson: JSON.stringify(analysis.extractedClaims),
+            engineMode: analysis.engineMode,
+            riskScore: analysis.riskScore,
+            riskTier: analysis.riskTier,
+            rateCardSnapshotJson: analysis.rateCardUsed
+              ? JSON.stringify(analysis.rateCardUsed)
+              : null,
+            deltaSummaryJson: null,
+            securityTelemetryJson: JSON.stringify(analysis.securityTelemetry),
+            submittedBy: input.actorName,
+            createdAt: nowIso,
+          });
+
+          await insertDraftFindings(
+            tx,
+            workspaceId,
+            assetId,
+            versionId,
+            analysis.findings,
+            nowIso,
+          );
+
+          await appendAuditEvent(tx, workspaceId, {
+            eventType: AuditEventType.ASSET_CREATED,
+            actorName: input.actorName,
+            actorRole: input.actorRole,
+            entityType: 'asset',
+            entityId: assetId,
+            assetId,
+            summary: `Created ${assetCode} (${input.title}) and routed to ${initialStatus} (${analysis.riskTier}, assigned to ${assignedReviewer?.name ?? 'Unassigned'}).`,
+            payload: {
+              assetCode,
+              versionId,
+              product: input.product,
+              channel: input.channel,
+              contentFormat: input.contentFormat,
+              affiliatePartnerId: partnerRow?.id ?? null,
+              assignedTo: assignedReviewer?.id ?? null,
+              initialStatus,
+              slaDueAt,
+              submissionType: mergedMetadata.submissionType ?? 'INTERNAL',
+            },
+            createdAt: nowIso,
+          });
+
+          await appendAuditEvent(tx, workspaceId, {
+            eventType: AuditEventType.ASSET_ANALYZED,
+            actorName: input.actorName,
+            actorRole: input.actorRole,
+            entityType: 'asset_version',
+            entityId: versionId,
+            assetId,
+            summary: `Completed ${analysis.engineMode} compliance scan on ${assetCode} v1: ${analysis.findings.length} finding(s), Risk Score ${analysis.riskScore}/100 (${analysis.riskTier}).`,
+            payload: {
+              assetCode,
+              versionId,
+              versionNumber: 1,
+              engineMode: analysis.engineMode,
+              contentSha256: analysis.contentSha256,
+              riskScore: analysis.riskScore,
+              riskTier: analysis.riskTier,
+              findingCount: analysis.findings.length,
+              ruleIds: analysis.findings.map((f) => f.ruleId),
+              cleanPassBadge: analysis.cleanPassBadge,
+              rateCardId: analysis.rateCardUsed?.id ?? null,
+              rateCardVersion: analysis.rateCardUsed?.version ?? null,
+            },
+          });
+        });
+        break;
+      } catch (err) {
+        if (!isRetryableWriteErr(err) || attempt === maxWriteAttempts) {
+          throw err;
+        }
+        const delayMs = 20 * attempt + Math.floor(Math.random() * 40);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+
+    const summary = await loadAssetSummaryById(db, workspaceId, createdAssetId);
     return applyCookie(
       NextResponse.json(
         {
           asset: summary,
-          id: assetId,
-          assetCode,
+          id: createdAssetId,
+          assetCode: createdAssetCode,
         },
         { status: 201 },
       ),

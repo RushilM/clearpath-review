@@ -30,6 +30,7 @@ import type {
   AssetMetadata,
   PartnerPortalDTO,
   PartnerPortalPlacementDTO,
+  SecurityTelemetry,
 } from '@/lib/domain/types';
 import { mapRateCardRowToDTO } from '@/lib/engine/rate-card';
 import { interpolateDisclosuresWithRateCards } from '@/lib/policy/interpolate-disclosure';
@@ -143,7 +144,13 @@ export async function GET(
       rateCardRows,
     );
 
-    const placements: PartnerPortalPlacementDTO[] = partnerAssets.map(
+    type EnrichedPartnerPlacement = PartnerPortalPlacementDTO & {
+      canonicalText: string;
+      rawContent: string;
+      hadHiddenMarkup: boolean;
+    };
+
+    const placements: EnrichedPartnerPlacement[] = partnerAssets.map(
       (asset) => {
         const assetVers = versionRows
           .filter((v) => v.assetId === asset.id)
@@ -182,6 +189,22 @@ export async function GET(
         const monitoredUrl =
           metadata.channelFields?.monitoredUrl ?? partner.monitoredUrl ?? null;
 
+        const rawContent = currentVer?.rawContent ?? '';
+        const canonicalText = currentVer?.canonicalText ?? rawContent;
+        const telemetry = safeJsonParse<SecurityTelemetry | null>(
+          currentVer?.securityTelemetryJson,
+          null,
+        );
+        const hadHiddenMarkup = Boolean(
+          telemetry?.hasCloaking ||
+            telemetry?.hasAdversarialOverride ||
+            (telemetry?.hiddenArtifactCount ?? 0) > 0 ||
+            (/<!--|<style\b|display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0/i.test(
+              rawContent,
+            ) &&
+              rawContent.trim() !== canonicalText.trim()),
+        );
+
         return {
           assetId: asset.id,
           assetCode: asset.assetCode,
@@ -190,7 +213,11 @@ export async function GET(
           status: asset.status as AssetStatus,
           monitoredUrl,
           currentVersionNumber: currentVer?.versionNumber ?? 1,
-          currentCopy: currentVer?.rawContent ?? currentVer?.canonicalText ?? '',
+          // Default editor copy to sanitized consumer-visible text (never raw HTML/comments)
+          currentCopy: canonicalText,
+          canonicalText,
+          rawContent,
+          hadHiddenMarkup,
           openFindings,
           openDrifts,
           requiredDisclosures,

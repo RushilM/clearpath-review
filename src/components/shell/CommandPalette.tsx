@@ -4,17 +4,19 @@ import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
 import {
+  BarChart3,
+  Compass,
   ExternalLink,
-  FileCheck2,
   FileSpreadsheet,
+  Gavel,
+  Globe,
   HelpCircle,
-  Kanban,
+  Inbox,
   Mail,
-  Percent,
+  Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Users,
 } from 'lucide-react';
 import { CHANNEL_LABELS, PRODUCT_LABELS } from '@/lib/domain/enums';
 import { cn } from '@/lib/utils';
@@ -25,6 +27,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { StatusDot, getAssetStatusDotTone } from '@/components/ui/status-dot';
+import { GRADER_TOUR_STEPS } from './GraderTourBar';
 import {
   PERSONA_PROFILES,
   WORKSPACE_PERSONAS,
@@ -46,10 +49,11 @@ export function CommandPalette() {
     workspaceAssets,
     commandPaletteOpen,
     setCommandPaletteOpen,
-    setPersona,
+    switchPersona,
+    setTourOpen,
+    markStepDone,
     setAiSettingsOpen,
     setHelpGuideOpen,
-    setTeamDrawerOpen,
     resettingDemo,
     resetWorkspace,
   } = useWorkspace();
@@ -65,7 +69,8 @@ export function CommandPalette() {
   // Prioritize active/urgent assets at the top of the jump list
   const sortedAssets = React.useMemo(() => {
     const priority = (status: string) => {
-      if (status === 'ESCALATED_LEGAL' || status === 'STALE_RATE_DRIFT') return 0;
+      if (status === 'ESCALATED_LEGAL' || status === 'STALE_RATE_DRIFT')
+        return 0;
       if (status === 'IN_REVIEW' || status === 'CHANGES_REQUESTED') return 1;
       if (status === 'EXPIRING_SOON' || status === 'EXPIRED') return 2;
       return 3;
@@ -86,7 +91,8 @@ export function CommandPalette() {
       >
         <DialogTitle className="sr-only">Command menu</DialogTitle>
         <DialogDescription className="sr-only">
-          Switch perspectives, jump to active assets, or trigger workspace actions.
+          Switch acting role, jump to a tour step or asset, or run workspace
+          actions.
         </DialogDescription>
 
         <Command className="flex flex-col w-full bg-surface text-ink">
@@ -98,7 +104,7 @@ export function CommandPalette() {
             />
             <Command.Input
               autoFocus
-              placeholder="Switch role, jump to a campaign, or run an action..."
+              placeholder="Jump to a page, campaign, tour step, or role..."
               className="flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-ink-muted focus:outline-none"
             />
             <kbd className="px-1.5 py-0.5 rounded bg-surface-subtle border border-line font-mono text-[10.5px] text-ink-tertiary">
@@ -106,15 +112,55 @@ export function CommandPalette() {
             </kbd>
           </div>
 
-          <Command.List className="max-h-[400px] overflow-y-auto p-1.5 space-y-1">
+          <Command.List className="max-h-[420px] overflow-y-auto p-1.5 space-y-1">
             <Command.Empty className="py-8 text-center text-xs text-ink-tertiary">
               No matching commands or assets.
             </Command.Empty>
 
-            {/* 1. Switch Perspective */}
+            {/* 1. 90-Second Grader Tour */}
             <Command.Group
-              heading="Switch perspective"
+              heading="90-second tour"
               className={GROUP_HEADING_CLASS}
+            >
+              {GRADER_TOUR_STEPS.map((step) => (
+                <Command.Item
+                  key={step.id}
+                  value={`tour step ${step.number} ${step.label} ${step.hint}`}
+                  onSelect={() =>
+                    runAndClose(() => {
+                      setTourOpen(true);
+                      markStepDone(step.id);
+                      switchPersona(step.persona, {
+                        stayOnCurrentPage: true,
+                        silent: true,
+                      });
+                      router.push(step.href);
+                    })
+                  }
+                  className={ITEM_CLASS}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="h-5 w-5 rounded-full bg-surface-active text-ink text-[10.5px] font-semibold flex items-center justify-center shrink-0 tabular-nums">
+                      {step.number}
+                    </span>
+                    <span className="font-medium text-ink truncate">
+                      {step.label}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-ink-tertiary shrink-0">
+                    {PERSONA_PROFILES[step.persona].shortLabel}
+                  </span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+
+            {/* 2. Switch Acting Role */}
+            <Command.Group
+              heading="Switch acting role"
+              className={cn(
+                GROUP_HEADING_CLASS,
+                'pt-1 border-t border-line-subtle',
+              )}
             >
               {WORKSPACE_PERSONAS.map((role) => {
                 const profile = PERSONA_PROFILES[role];
@@ -124,10 +170,10 @@ export function CommandPalette() {
                 return (
                   <Command.Item
                     key={role}
-                    value={`switch perspective ${profile.actorName} ${profile.fullLabel} ${profile.scopeSummary}`}
+                    value={`switch role acting as ${profile.actorName} ${profile.fullLabel} ${profile.scopeSummary}`}
                     onSelect={() =>
                       runAndClose(() => {
-                        setPersona(role);
+                        switchPersona(role, { stayOnCurrentPage: true });
                       })
                     }
                     className={ITEM_CLASS}
@@ -162,11 +208,14 @@ export function CommandPalette() {
               })}
             </Command.Group>
 
-            {/* 2. Jump to Active Assets */}
+            {/* 3. Jump to Active Assets */}
             {sortedAssets.length > 0 && (
               <Command.Group
                 heading="Jump to active assets"
-                className={cn(GROUP_HEADING_CLASS, 'pt-1 border-t border-line-subtle')}
+                className={cn(
+                  GROUP_HEADING_CLASS,
+                  'pt-1 border-t border-line-subtle',
+                )}
               >
                 {sortedAssets.map((asset) => (
                   <Command.Item
@@ -199,58 +248,42 @@ export function CommandPalette() {
               </Command.Group>
             )}
 
-            {/* 3. Actions */}
+            {/* 4. Navigation & Actions */}
             <Command.Group
-              heading="Actions"
-              className={cn(GROUP_HEADING_CLASS, 'pt-1 border-t border-line-subtle')}
+              heading="Navigation & actions"
+              className={cn(
+                GROUP_HEADING_CLASS,
+                'pt-1 border-t border-line-subtle',
+              )}
             >
               <Command.Item
-                value="Pipeline Board Kanban Supervisor All Requests Tracker"
-                onSelect={() => runAndClose(() => router.push('/board'))}
+                value="Inbox Compliance Queue Legal Escalations"
+                onSelect={() => runAndClose(() => router.push('/queue'))}
                 className={ITEM_CLASS}
               >
                 <span className="flex items-center gap-2.5">
-                  <Kanban className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Pipeline Board (All Requests)</span>
+                  <Inbox className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Inbox</span>
                 </span>
-                <span className="text-[11.5px] text-ink-tertiary">/board</span>
+                <span className="text-[11.5px] text-ink-tertiary">/queue</span>
               </Command.Item>
 
               <Command.Item
-                value="Update Live Rate Card Blast Radius APR"
-                onSelect={() => runAndClose(() => router.push('/rates'))}
+                value="New Campaign Pre-Flight Studio Submit Draft"
+                onSelect={() => runAndClose(() => router.push('/submit'))}
                 className={ITEM_CLASS}
               >
                 <span className="flex items-center gap-2.5">
-                  <Percent className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Update Live Rate Card</span>
+                  <Plus className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>New Campaign (Pre-Flight Studio)</span>
                 </span>
-                <span className="text-[11.5px] text-ink-tertiary">/rates</span>
+                <span className="text-[11.5px] text-ink-tertiary">
+                  /submit
+                </span>
               </Command.Item>
 
               <Command.Item
-                value="Team Coverage OOO Auto Balance Reviewers"
-                onSelect={() =>
-                  runAndClose(() => {
-                    if (persona !== 'COMPLIANCE_REVIEWER') {
-                      setPersona('COMPLIANCE_REVIEWER', { silent: true });
-                    } else {
-                      router.push('/queue');
-                    }
-                    setTeamDrawerOpen(true);
-                  })
-                }
-                className={ITEM_CLASS}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Users className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Team Coverage &amp; OOO</span>
-                </span>
-                <span className="text-[11.5px] text-ink-tertiary">Drawer</span>
-              </Command.Item>
-
-              <Command.Item
-                value="Import Spreadsheet CSV Legacy Tracker"
+                value="Import Spreadsheet CSV Legacy Tracker Excel"
                 onSelect={() =>
                   runAndClose(() => router.push('/submit?import=csv'))
                 }
@@ -258,9 +291,11 @@ export function CommandPalette() {
               >
                 <span className="flex items-center gap-2.5">
                   <FileSpreadsheet className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Import CSV</span>
+                  <span>Import Spreadsheet (CSV)</span>
                 </span>
-                <span className="text-[11.5px] text-ink-tertiary">/submit</span>
+                <span className="text-[11.5px] text-ink-tertiary">
+                  /submit
+                </span>
               </Command.Item>
 
               <Command.Item
@@ -272,9 +307,55 @@ export function CommandPalette() {
               >
                 <span className="flex items-center gap-2.5">
                   <Mail className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Forwarded Email</span>
+                  <span>Paste Forwarded Email</span>
                 </span>
-                <span className="text-[11.5px] text-ink-tertiary">/submit</span>
+                <span className="text-[11.5px] text-ink-tertiary">
+                  /submit
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="Affiliates Partners Drift Monitor Expirations"
+                onSelect={() => runAndClose(() => router.push('/affiliates'))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Globe className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Affiliates &amp; Drift Monitor</span>
+                </span>
+                <span className="text-[11.5px] text-ink-tertiary">
+                  /affiliates
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="Rates Policy Live Rate Card Blast Radius APR Rulebook Disclosures"
+                onSelect={() =>
+                  runAndClose(() => router.push('/policy?tab=rates'))
+                }
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Gavel className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Rates &amp; Policy (Live Rate Card)</span>
+                </span>
+                <span className="text-[11.5px] text-ink-tertiary">
+                  /policy
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="Reports Audit Trail Throughput Analytics JSON Export"
+                onSelect={() => runAndClose(() => router.push('/analytics'))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2.5">
+                  <BarChart3 className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Reports &amp; Audit Trail</span>
+                </span>
+                <span className="text-[11.5px] text-ink-tertiary">
+                  /analytics
+                </span>
               </Command.Item>
 
               <Command.Item
@@ -300,7 +381,18 @@ export function CommandPalette() {
               </Command.Item>
 
               <Command.Item
-                value="AI Engine Settings OpenRouter OAuth Model"
+                value="Show 90-Second Grader Tour"
+                onSelect={() => runAndClose(() => setTourOpen(true))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Compass className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Show 90s Grader Tour</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="AI Engine Settings BYOK OpenRouter Model"
                 onSelect={() => runAndClose(() => setAiSettingsOpen(true))}
                 className={ITEM_CLASS}
               >
@@ -311,21 +403,7 @@ export function CommandPalette() {
               </Command.Item>
 
               <Command.Item
-                value="Audit Certificate Examiner Print Reg N Z B"
-                onSelect={() =>
-                  runAndClose(() => router.push('/audit/certificate'))
-                }
-                className={ITEM_CLASS}
-              >
-                <span className="flex items-center gap-2.5">
-                  <FileCheck2 className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Audit Certificate</span>
-                </span>
-                <span className="text-[11.5px] text-ink-tertiary">Print</span>
-              </Command.Item>
-
-              <Command.Item
-                value="Shortcuts Guide Help Explore ClearPath"
+                value="Shortcuts Guide Help"
                 onSelect={() => runAndClose(() => setHelpGuideOpen(true))}
                 className={ITEM_CLASS}
               >
@@ -333,7 +411,9 @@ export function CommandPalette() {
                   <HelpCircle className="h-3.5 w-3.5 text-ink-tertiary" />
                   <span>Shortcuts &amp; Guide</span>
                 </span>
-                <kbd className="font-mono text-[10.5px] text-ink-tertiary">?</kbd>
+                <kbd className="font-mono text-[10.5px] text-ink-tertiary">
+                  ?
+                </kbd>
               </Command.Item>
 
               <Command.Item
@@ -348,7 +428,7 @@ export function CommandPalette() {
               >
                 <span className="flex items-center gap-2.5">
                   <RotateCcw className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Reset Demo</span>
+                  <span>Reset Demo Workspace</span>
                 </span>
               </Command.Item>
             </Command.Group>

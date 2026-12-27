@@ -2,7 +2,12 @@
 
 import * as React from 'react';
 import { BookOpen, CheckCircle2, Wand2 } from 'lucide-react';
-import { SEVERITY_RANK, type Severity } from '@/lib/domain/enums';
+import {
+  FindingSource,
+  SEVERITY_RANK,
+  type Severity,
+} from '@/lib/domain/enums';
+import { isDirectCopyReplacement } from '@/lib/domain/rewrite-guard';
 import type {
   AnalyzeResultDTO,
   DisclosureSnippetDTO,
@@ -19,18 +24,6 @@ import {
 } from '@/components/marketer/marketer-helpers';
 
 export type PreFlightFinding = AnalyzeResultDTO['findings'][number];
-
-const COACHING_INSTRUCTION_PREFIX =
-  /^(?:Remove|Add|Include|Replace|Enable|Clarify|Ensure|Avoid|Disclose|Move|Provide|Use|State|Update|Review|Verify|Strip|Delete|Insert|Check|Keep|Limit|Specify|Place|Append|Confirm|Show|Display|Link|Require)\b/i;
-
-function isDirectCopyReplacement(
-  suggestedRewrite: string | null | undefined,
-): boolean {
-  if (!suggestedRewrite) return false;
-  const trimmed = suggestedRewrite.trim();
-  if (!trimmed) return false;
-  return !COACHING_INSTRUCTION_PREFIX.test(trimmed);
-}
 
 export interface PreFlightInspectorProps {
   analysis: AnalyzeResultDTO | null;
@@ -183,8 +176,15 @@ export function PreFlightInspector({
                       tone={getSeverityDotTone(finding.severity)}
                       className="mt-1.5 shrink-0"
                     />
-                    <div className="text-[13px] font-medium text-ink leading-snug">
-                      {plainTitle}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-[13px] font-medium text-ink leading-snug">
+                        {plainTitle}
+                      </div>
+                      {finding.source === FindingSource.HYBRID_LLM && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-info-bg border border-info-border text-[10.5px] font-medium text-info-text">
+                          AI Semantic
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -244,17 +244,23 @@ export function PreFlightInspector({
           </div>
         )}
 
-        {/* Quiet Live Rate Footer */}
-        {analysis?.rateCardUsed && (
-          <div className="px-4 py-2.5 border-t border-line-subtle bg-canvas flex items-center justify-between gap-2 text-xs">
-            <span className="text-ink-tertiary whitespace-nowrap">
-              Live rate
-            </span>
-            <span className="font-medium text-ink tabular-nums text-right truncate">
-              {formatRateCardAprSummary(analysis.rateCardUsed)}
-            </span>
+        {/* Quiet Live Rate & Hybrid AI Footer */}
+        <div className="px-4 py-2.5 border-t border-line-subtle bg-canvas space-y-1.5 text-xs">
+          {analysis?.rateCardUsed && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-ink-tertiary whitespace-nowrap">
+                Live rate
+              </span>
+              <span className="font-medium text-ink tabular-nums text-right truncate">
+                {formatRateCardAprSummary(analysis.rateCardUsed)}
+              </span>
+            </div>
+          )}
+          <div className="text-[11px] text-ink-tertiary leading-snug">
+            Live checks run in &lt;50ms while typing; full Hybrid AI + 20-rule
+            policy audit runs on submit.
           </div>
-        )}
+        </div>
       </div>
     </aside>
   );

@@ -10,6 +10,10 @@ import type {
   LlmStatusDTO,
   ReviewerDTO,
 } from '@/lib/domain/types';
+import {
+  isMarketerRevisionStatus,
+  isOwnedMarketingAsset,
+} from '@/components/marketer/marketer-helpers';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 export type WorkspacePersona =
@@ -47,9 +51,9 @@ export const PERSONA_PROFILES: Record<WorkspacePersona, PersonaProfile> = {
     title: 'Compliance Analyst',
     initials: 'MP',
     homeRoute: '/queue',
-    scopeSummary: 'Daily review inbox, rates & policy',
+    scopeSummary: 'Triage inbox, Tier-0 batch approve & edit rates',
     description:
-      'Triage daily submissions, batch-approve routine ads, and maintain live rates.',
+      'Triage daily submissions, batch-approve routine ads, and publish live rate-card updates.',
     dotColorClass: 'bg-info',
   },
   LEGAL_APPROVER: {
@@ -59,10 +63,10 @@ export const PERSONA_PROFILES: Record<WorkspacePersona, PersonaProfile> = {
     actorName: 'Elena Vance, Esq.',
     title: 'Legal Counsel',
     initials: 'EV',
-    homeRoute: '/escalations',
-    scopeSummary: 'High-risk escalations & sign-off',
+    homeRoute: '/queue?view=legal',
+    scopeSummary: 'Legal escalations, overrides & final sign-off',
     description:
-      'Evaluate escalated legal blockers, critical overrides, and audit readiness.',
+      'Evaluate high-risk escalations, cloaked partner HTML, critical overrides, and audit exports.',
     dotColorClass: 'bg-danger',
   },
   MARKETER: {
@@ -72,10 +76,10 @@ export const PERSONA_PROFILES: Record<WorkspacePersona, PersonaProfile> = {
     actorName: 'Alex Rivera',
     title: 'Growth Marketer',
     initials: 'AR',
-    homeRoute: '/campaigns',
-    scopeSummary: 'Draft campaigns & fix blockers',
+    homeRoute: '/submit',
+    scopeSummary: 'Pre-flight drafts, CSV/email intake & revisions',
     description:
-      'Draft compliant campaigns, resolve revisions, and reuse approved copy.',
+      'Draft campaigns with live pre-flight checks, import CSV/email, and submit revisions.',
     dotColorClass: 'bg-success',
   },
   AFFILIATE_OPS: {
@@ -86,23 +90,25 @@ export const PERSONA_PROFILES: Record<WorkspacePersona, PersonaProfile> = {
     title: 'Affiliate Ops',
     initials: 'SC',
     homeRoute: '/affiliates',
-    scopeSummary: 'Partner drift & expirations',
+    scopeSummary: 'Partner drift monitor, takedowns & portal links',
     description:
-      'Monitor external publisher pages, send notices, and manage expirations.',
+      'Monitor external publisher pages, send takedown notices, and share Partner Portal links.',
     dotColorClass: 'bg-warning',
   },
 };
 
 export interface WorkspaceRoleCounts {
-  /** Maya Patel — Total actionable inbox items (Tier-0 + active Tier-1/Stale/Expiring) */
+  /** Total unique actionable items in unified Inbox (Compliance + Legal Escalations) */
+  totalInboxOpen: number | null;
+  /** Maya Patel — Actionable compliance inbox items (Tier-0 + active Tier-1/Stale/Expiring) */
   complianceInbox: number | null;
   /** Maya Patel — Routine Tier-0 ads ready for fast-track approval */
   complianceTier0: number | null;
   /** Maya Patel — Non-Tier-0 primary active inbox items */
   compliancePrimary: number | null;
-  /** Elena Vance, Esq. — Escalated & Tier-2 legal-gated items */
+  /** Elena Vance, Esq. — Escalated & Tier-2/Critical legal-gated items */
   legalEscalations: number | null;
-  /** Alex Rivera — Owned marketing campaigns needing revision */
+  /** Alex Rivera — Owned marketing campaigns needing revision (incl. stale drift / expired) */
   marketerRevisions: number | null;
   /** Samira Chen — Affiliate partners with active drift */
   affiliateDrifted: number | null;
@@ -111,6 +117,7 @@ export interface WorkspaceRoleCounts {
 }
 
 const INITIAL_COUNTS: WorkspaceRoleCounts = {
+  totalInboxOpen: null,
   complianceInbox: null,
   complianceTier0: null,
   compliancePrimary: null,
@@ -119,6 +126,26 @@ const INITIAL_COUNTS: WorkspaceRoleCounts = {
   affiliateDrifted: null,
   affiliateExpiring: null,
 };
+
+/**
+ * Shared predicate for Legal Escalations queue & badge counts.
+ * Reuse in ComplianceInboxClient (Wave 2) so counts always match rendered rows.
+ */
+export function isLegalQueueAsset(asset: AssetSummaryDTO): boolean {
+  if (asset.status === 'ESCALATED_LEGAL') return true;
+  if (
+    asset.status === 'APPROVED' ||
+    asset.status === 'REJECTED' ||
+    asset.status === 'CHANGES_REQUESTED'
+  ) {
+    return false;
+  }
+  return (
+    asset.riskTier === 'TIER_2_LEGAL' ||
+    asset.status === 'STALE_RATE_DRIFT' ||
+    asset.criticalFindingsCount > 0
+  );
+}
 
 export function getPersonaBadgeCount(
   role: WorkspacePersona,
@@ -182,10 +209,13 @@ export const DEFAULT_LLM_STATUS: LlmStatusDTO = {
 };
 
 const PERSONA_STORAGE_KEY = 'clearpath_active_persona';
+const TOUR_DISMISSED_STORAGE_KEY = 'clearpath_tour_dismissed';
+const TOUR_COMPLETED_STORAGE_KEY = 'clearpath_tour_completed';
 
 export interface SetPersonaOptions {
   silent?: boolean;
   stayOnCurrentPage?: boolean;
+  navigateToHome?: boolean;
 }
 
 export interface WorkspaceContextValue {
@@ -195,8 +225,12 @@ export interface WorkspaceContextValue {
   actorName: string;
   actorRole: WorkspacePersona;
   setPersona: (persona: WorkspacePersona, options?: SetPersonaOptions) => void;
+  switchPersona: (
+    persona: WorkspacePersona,
+    options?: SetPersonaOptions,
+  ) => void;
 
-  // LLM / OAuth Status
+  // LLM Status (Server Demo AI + Optional BYOK)
   llmStatus: LlmStatusDTO;
   llmStatusLoading: boolean;
   refreshLlmStatus: () => Promise<void>;
@@ -217,6 +251,12 @@ export interface WorkspaceContextValue {
   resetWorkspace: () => Promise<boolean>;
   resetDemoData: () => Promise<boolean>;
 
+  // 90-Second Async Grader Tour
+  tourOpen: boolean;
+  setTourOpen: (open: boolean) => void;
+  completedTourSteps: string[];
+  markStepDone: (stepId: string) => void;
+
   // Global Modal / Drawer Controls
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -236,9 +276,6 @@ export interface WorkspaceContextValue {
   setHeaderActionsSlot: (node: HTMLDivElement | null) => void;
   headerTitle: string | null;
   setHeaderTitle: (title: string | null) => void;
-
-  // Legacy no-op compatibility helper for untouched Wave 2 files
-  markStepDone: (stepId: string) => void;
 }
 
 const WorkspaceContext = React.createContext<WorkspaceContextValue | null>(
@@ -268,7 +305,7 @@ function isWorkspacePersona(value: string | null): value is WorkspacePersona {
 
 function isStandaloneRoute(pathname: string | null): boolean {
   if (!pathname) return false;
-  return pathname.startsWith('/partner/') || pathname.startsWith('/audit/');
+  return pathname.startsWith('/partner/');
 }
 
 function computeRoleCounts(
@@ -280,34 +317,37 @@ function computeRoleCounts(
   let compliancePrimary = 0;
   let legalEscalations = 0;
   let marketerRevisions = 0;
+  const uniqueInboxIds = new Set<string>();
 
   for (const asset of assets) {
-    if (
+    const isTier0Clean =
       asset.status === 'IN_REVIEW' &&
-      asset.riskTier === 'TIER_0_FAST_TRACK'
-    ) {
-      complianceTier0 += 1;
-    } else if (
-      (asset.status === 'IN_REVIEW' &&
-        asset.riskTier !== 'TIER_0_FAST_TRACK') ||
+      asset.riskTier === 'TIER_0_FAST_TRACK' &&
+      asset.openFindingsCount === 0;
+
+    const isPrimaryCompliance =
+      (asset.status === 'IN_REVIEW' && !isTier0Clean) ||
       asset.status === 'STALE_RATE_DRIFT' ||
       asset.status === 'EXPIRING_SOON' ||
-      asset.status === 'EXPIRED'
-    ) {
+      asset.status === 'EXPIRED' ||
+      asset.status === 'DRAFT';
+
+    if (isTier0Clean) {
+      complianceTier0 += 1;
+      uniqueInboxIds.add(asset.id);
+    } else if (isPrimaryCompliance) {
       compliancePrimary += 1;
+      uniqueInboxIds.add(asset.id);
     }
 
-    if (
-      asset.status === 'ESCALATED_LEGAL' ||
-      (asset.riskTier === 'TIER_2_LEGAL' &&
-        (asset.status === 'STALE_RATE_DRIFT' || asset.status === 'IN_REVIEW'))
-    ) {
+    if (isLegalQueueAsset(asset)) {
       legalEscalations += 1;
+      uniqueInboxIds.add(asset.id);
     }
 
     if (
-      asset.channel !== 'AFFILIATE_PAGE' &&
-      asset.status === 'CHANGES_REQUESTED'
+      isOwnedMarketingAsset(asset) &&
+      isMarketerRevisionStatus(asset.status)
     ) {
       marketerRevisions += 1;
     }
@@ -317,6 +357,7 @@ function computeRoleCounts(
   const affiliateExpiring = expiringAssets.length;
 
   return {
+    totalInboxOpen: uniqueInboxIds.size,
     complianceInbox: complianceTier0 + compliancePrimary,
     complianceTier0,
     compliancePrimary,
@@ -352,6 +393,11 @@ export function WorkspaceProvider({
   const [workspaceRevision, setWorkspaceRevision] = React.useState(0);
   const [resettingDemo, setResettingDemo] = React.useState(false);
 
+  const [tourOpen, setTourOpenState] = React.useState(true);
+  const [completedTourSteps, setCompletedTourSteps] = React.useState<string[]>(
+    [],
+  );
+
   const [commandPaletteOpen, setCommandPaletteOpen] = React.useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = React.useState(false);
   const [helpGuideOpen, setHelpGuideOpen] = React.useState(false);
@@ -363,12 +409,32 @@ export function WorkspaceProvider({
     React.useState<HTMLDivElement | null>(null);
   const [headerTitle, setHeaderTitle] = React.useState<string | null>(null);
 
-  // Hydrate persisted persona client-side (SSR-safe)
+  // Hydrate persisted persona and tour state client-side (SSR-safe)
   React.useEffect(() => {
     try {
       const savedPersona = window.sessionStorage.getItem(PERSONA_STORAGE_KEY);
       if (isWorkspacePersona(savedPersona)) {
         setPersonaState(savedPersona);
+      }
+
+      const tourDismissed = window.sessionStorage.getItem(
+        TOUR_DISMISSED_STORAGE_KEY,
+      );
+      if (tourDismissed === '1') {
+        setTourOpenState(false);
+      }
+
+      const rawCompleted = window.sessionStorage.getItem(
+        TOUR_COMPLETED_STORAGE_KEY,
+      );
+      if (rawCompleted) {
+        const parsed = JSON.parse(rawCompleted) as unknown;
+        if (
+          Array.isArray(parsed) &&
+          parsed.every((item) => typeof item === 'string')
+        ) {
+          setCompletedTourSteps(parsed);
+        }
       }
     } catch {
       // Ignore storage access restrictions
@@ -380,6 +446,34 @@ export function WorkspaceProvider({
     setHeaderTitle(null);
   }, [pathname]);
 
+  const setTourOpen = React.useCallback((open: boolean) => {
+    setTourOpenState(open);
+    try {
+      window.sessionStorage.setItem(
+        TOUR_DISMISSED_STORAGE_KEY,
+        open ? '0' : '1',
+      );
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, []);
+
+  const markStepDone = React.useCallback((stepId: string) => {
+    setCompletedTourSteps((prev) => {
+      if (prev.includes(stepId)) return prev;
+      const next = [...prev, stepId];
+      try {
+        window.sessionStorage.setItem(
+          TOUR_COMPLETED_STORAGE_KEY,
+          JSON.stringify(next),
+        );
+      } catch {
+        // Ignore storage access restrictions
+      }
+      return next;
+    });
+  }, []);
+
   const setPersona = React.useCallback(
     (next: WorkspacePersona, options?: SetPersonaOptions) => {
       setPersonaState(next);
@@ -390,14 +484,18 @@ export function WorkspaceProvider({
       }
 
       const profile = PERSONA_PROFILES[next];
-      if (!options?.stayOnCurrentPage && !isStandaloneRoute(pathname)) {
+      if (
+        options?.navigateToHome === true &&
+        options?.stayOnCurrentPage !== true &&
+        !isStandaloneRoute(pathname)
+      ) {
         router.push(profile.homeRoute);
       }
 
       if (!options?.silent) {
-        sonnerToast.info(`Switched to ${profile.actorName}`, {
+        sonnerToast.info(`Acting as ${profile.actorName}`, {
           description: profile.fullLabel,
-          duration: 2400,
+          duration: 2200,
         });
       }
     },
@@ -490,7 +588,7 @@ export function WorkspaceProvider({
     }
   }, []);
 
-  // Hydrate workspace counts, reviewers, and OAuth status on internal routes
+  // Hydrate workspace counts, reviewers, and AI status on internal routes
   React.useEffect(() => {
     if (isStandaloneRoute(pathname)) return;
     void refreshLlmStatus();
@@ -503,37 +601,6 @@ export function WorkspaceProvider({
     refreshWorkspaceCounts,
     refreshReviewers,
   ]);
-
-  // Surface OAuth callback result query params (?oauth=connected | cancelled | error)
-  React.useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    const oauthState = url.searchParams.get('oauth');
-    const oauthReason = url.searchParams.get('reason');
-    if (!oauthState) return;
-
-    if (oauthState === 'connected') {
-      sonnerToast.success('OpenRouter connected', {
-        description:
-          'Semantic second-pass review is active for this session.',
-      });
-      void refreshLlmStatus();
-    } else if (oauthState === 'cancelled') {
-      sonnerToast.info('OpenRouter sign-in cancelled', {
-        description: oauthReason || 'Built-in compliance rules remain active.',
-      });
-      void refreshLlmStatus();
-    } else if (oauthState === 'error') {
-      sonnerToast.warning('OpenRouter connection not completed', {
-        description: oauthReason || 'Built-in compliance rules remain active.',
-      });
-      void refreshLlmStatus();
-    }
-
-    url.searchParams.delete('oauth');
-    url.searchParams.delete('reason');
-    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
-  }, [pathname, refreshLlmStatus]);
 
   // Global keyboard shortcuts: ⌘K / Ctrl+K (Command Palette) and ? (Shortcuts & Guide)
   React.useEffect(() => {
@@ -587,6 +654,13 @@ export function WorkspaceProvider({
         return false;
       }
 
+      setCompletedTourSteps([]);
+      try {
+        window.sessionStorage.removeItem(TOUR_COMPLETED_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+
       setWorkspaceRevision((rev) => rev + 1);
       await Promise.all([
         refreshWorkspaceCounts(),
@@ -596,7 +670,8 @@ export function WorkspaceProvider({
       router.refresh();
 
       sonnerToast.success('Demo workspace reset', {
-        description: 'Restored all campaigns, live rates, partners, and audit history.',
+        description:
+          'Restored all campaigns, live rates, affiliate partners, and audit history.',
       });
       return true;
     } catch (err) {
@@ -610,10 +685,6 @@ export function WorkspaceProvider({
     }
   }, [refreshWorkspaceCounts, refreshReviewers, refreshLlmStatus, router]);
 
-  const markStepDone = React.useCallback((_stepId: string) => {
-    // Legacy compatibility no-op
-  }, []);
-
   const personaProfile = PERSONA_PROFILES[persona];
 
   const value = React.useMemo<WorkspaceContextValue>(
@@ -623,11 +694,12 @@ export function WorkspaceProvider({
       actorName: personaProfile.actorName,
       actorRole: persona,
       setPersona,
+      switchPersona: setPersona,
       llmStatus,
       llmStatusLoading,
       refreshLlmStatus,
       counts,
-      activeQueueCount: counts.complianceInbox,
+      activeQueueCount: counts.totalInboxOpen,
       openDriftCount: counts.affiliateDrifted,
       reviewers,
       workspaceAssets,
@@ -638,6 +710,10 @@ export function WorkspaceProvider({
       resettingDemo,
       resetWorkspace,
       resetDemoData: resetWorkspace,
+      tourOpen,
+      setTourOpen,
+      completedTourSteps,
+      markStepDone,
       commandPaletteOpen,
       setCommandPaletteOpen,
       aiSettingsOpen,
@@ -654,7 +730,6 @@ export function WorkspaceProvider({
       setHeaderActionsSlot,
       headerTitle,
       setHeaderTitle,
-      markStepDone,
     }),
     [
       persona,
@@ -672,6 +747,10 @@ export function WorkspaceProvider({
       bumpWorkspaceRevision,
       resettingDemo,
       resetWorkspace,
+      tourOpen,
+      setTourOpen,
+      completedTourSteps,
+      markStepDone,
       commandPaletteOpen,
       aiSettingsOpen,
       helpGuideOpen,
@@ -679,7 +758,6 @@ export function WorkspaceProvider({
       headerActions,
       headerActionsSlot,
       headerTitle,
-      markStepDone,
     ],
   );
 

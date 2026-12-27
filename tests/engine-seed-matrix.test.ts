@@ -124,10 +124,20 @@ describe('Deterministic Compliance Engine — 14 Seed Assets Matrix', () => {
       riskScore: 0,
       riskTier: RiskTier.TIER_0_FAST_TRACK,
     },
+    'CP-2026-015': {
+      ruleIds: [],
+      riskScore: 0,
+      riskTier: RiskTier.TIER_1_ANALYST,
+    },
+    'CP-2026-016': {
+      ruleIds: [],
+      riskScore: 0,
+      riskTier: RiskTier.TIER_0_FAST_TRACK,
+    },
   };
 
-  it('matches exact expected rule IDs, risk scores, and routing tiers across all 14 seed assets', () => {
-    expect(seed.assets).toHaveLength(14);
+  it('matches exact expected rule IDs, risk scores, and routing tiers across all 16 seed assets', () => {
+    expect(seed.assets).toHaveLength(16);
 
     for (const asset of seed.assets) {
       const expected = expectedMatrix[asset.id];
@@ -344,6 +354,87 @@ describe('Deterministic Compliance Engine — 14 Seed Assets Matrix', () => {
     });
 
     expect(out.findings.map((f) => f.ruleId)).toEqual(['CUST-BRAND-01']);
+  });
+
+  it('catches edge-case Reg Z, UDAAP, ECOA phrasings and interpolates live Rate Card values into suggestedRewrite', () => {
+    const plV5 = {
+      workspaceId: 'test',
+      ...rateCardsByProduct.get(Product.PERSONAL_LOAN)!,
+      minApr: 7.99,
+      repMonthlyPayment: 405.43,
+      version: 5,
+      updatedBy: 'Elena',
+    };
+    const ccRc = {
+      workspaceId: 'test',
+      ...rateCardsByProduct.get(Product.CREDIT_CARD)!,
+      version: 3,
+      updatedBy: 'Maya',
+    };
+
+    // 1. REGZ-CL-01 catches single-digit year triggers ("for 5 years") & interpolates live 7.99% / $405.43 fix
+    const fiveYearOut = runDeterministicRules({
+      product: Product.PERSONAL_LOAN,
+      channel: Channel.OWNED_WEB,
+      rawContent: 'Borrow $20,000 for 5 years with predictable fixed monthly payments.',
+      rateCard: plV5,
+      now: FIXED_NOW,
+    });
+    const regzCl01 = fiveYearOut.findings.find((f) => f.ruleId === 'REGZ-CL-01');
+    expect(regzCl01).toBeDefined();
+    expect(regzCl01?.suggestedRewrite).toContain('7.99%');
+    expect(regzCl01?.suggestedRewrite).toContain('$405.43');
+    expect(regzCl01?.suggestedRewrite).not.toContain('7.49%');
+
+    // 2. REGZ-CL-02 catches unlabelled rate range ("Rates from 7.49%–24.99%") and integer rates ("7% interest rate")
+    const rangeNoApr = runDeterministicRules({
+      product: Product.PERSONAL_LOAN,
+      channel: Channel.OWNED_WEB,
+      rawContent: 'Personal loans with rates from 7.99%–24.99% for qualified borrowers.',
+      rateCard: plV5,
+      now: FIXED_NOW,
+    });
+    expect(rangeNoApr.findings.map((f) => f.ruleId)).toContain('REGZ-CL-02');
+
+    const intRateNoApr = runDeterministicRules({
+      product: Product.PERSONAL_LOAN,
+      channel: Channel.OWNED_WEB,
+      rawContent: 'Lock in a low 8% interest rate today with ClearPath.',
+      rateCard: plV5,
+      now: FIXED_NOW,
+    });
+    expect(intRateNoApr.findings.map((f) => f.ruleId)).toContain('REGZ-CL-02');
+
+    // 3. REGZ-CC-01 catches non-zero intro APR missing proximate variable go-to APR
+    const nonZeroIntro = runDeterministicRules({
+      product: Product.CREDIT_CARD,
+      channel: Channel.OWNED_WEB,
+      rawContent: 'Get a 1.99% intro APR for 12 months on balance transfers!',
+      rateCard: ccRc,
+      now: FIXED_NOW,
+    });
+    expect(nonZeroIntro.findings.map((f) => f.ruleId)).toContain('REGZ-CC-01');
+
+    // 4. UDAAP-01 flags "no hidden fees" even when origination fee deduction is disclosed later
+    const noHiddenFees = runDeterministicRules({
+      product: Product.PERSONAL_LOAN,
+      channel: Channel.OWNED_WEB,
+      rawContent:
+        'ClearPath Personal Loans: 7.99%–24.99% APR with no hidden fees! Note: origination fees of 1%–6% are deducted from loan proceeds.',
+      rateCard: plV5,
+      now: FIXED_NOW,
+    });
+    expect(noHiddenFees.findings.map((f) => f.ruleId)).toContain('UDAAP-01');
+
+    // 5. Broadened ECOA-FHA-01 catches off-script demographic discouragement ("Ideal for recent college grads")
+    const ecoaGrad = runDeterministicRules({
+      product: Product.PERSONAL_LOAN,
+      channel: Channel.OWNED_WEB,
+      rawContent: 'Ideal for recent college grads starting their career. 7.99%–24.99% APR.',
+      rateCard: plV5,
+      now: FIXED_NOW,
+    });
+    expect(ecoaGrad.findings.map((f) => f.ruleId)).toContain('ECOA-FHA-01');
   });
 });
 
@@ -568,10 +659,10 @@ describe('Compliance Precedent Memory & Live Boot Analytics', () => {
       const analytics = await computeLiveAnalytics(db, 'ws_matrix', FIXED_NOW);
       expect(analytics.legacyBaseline.medianTatHours).toBe(72);
       expect(analytics.kpis.medianTatHours).toBe(3.5);
-      expect(analytics.kpis.slaAttainmentPct).toBe(92.9);
-      expect(analytics.kpis.firstPassApprovalPct).toBe(50);
-      expect(analytics.kpis.avgRevisionRounds).toBe(0.5);
-      expect(analytics.kpis.tier0FastTrackPct).toBe(28.6);
+      expect(analytics.kpis.slaAttainmentPct).toBe(93.8);
+      expect(analytics.kpis.firstPassApprovalPct).toBe(66.7);
+      expect(analytics.kpis.avgRevisionRounds).toBe(0.33);
+      expect(analytics.kpis.tier0FastTrackPct).toBe(31.3);
       expect(analytics.kpis.openDriftAlertsCount).toBe(3);
       expect(analytics.kpis.expiringSoonCount).toBe(1);
     } finally {

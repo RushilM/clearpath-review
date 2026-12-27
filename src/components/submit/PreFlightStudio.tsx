@@ -8,6 +8,7 @@ import {
   Calendar,
   ChevronDown,
   FileSpreadsheet,
+  Globe,
   Mail,
   Send,
   X,
@@ -45,11 +46,13 @@ import {
   FieldLabel,
   Input,
   Select,
+  StatusDot,
   Textarea,
 } from '@/components/ui';
 import {
   MARKETER_CHANNEL_LABELS,
   extractReviewerNoteForMarketer,
+  isOwnedMarketingAsset,
   type MarketerRevisionNote,
 } from '@/components/marketer/marketer-helpers';
 import {
@@ -68,6 +71,10 @@ import {
 import { DisclosurePickerDialog } from '@/components/submit/DisclosurePickerDialog';
 import { CsvImportDialog } from '@/components/submit/CsvImportPanel';
 import { ForwardedEmailDialog } from '@/components/submit/ForwardedEmailPanel';
+import {
+  ScanUrlDialog,
+  type ScannedUrlLoadPayload,
+} from '@/components/submit/ScanUrlDialog';
 
 function inferContentFormat(channel: Channel, text: string): ContentFormat {
   if (channel === Channel.PAID_SEARCH) return ContentFormat.STRUCTURED_AD;
@@ -102,7 +109,7 @@ function toYmdOrDefault(iso: string | null | undefined, fallbackDays: number): s
 export interface PreFlightStudioProps {
   reviseId?: string | null;
   templateId?: string | null;
-  initialImportModal?: 'csv' | 'email' | null;
+  initialImportModal?: 'csv' | 'email' | 'url' | null;
 }
 
 export function PreFlightStudio({
@@ -112,9 +119,9 @@ export function PreFlightStudio({
 }: PreFlightStudioProps) {
   const router = useRouter();
   const {
-    persona,
     actorName,
     actorRole,
+    workspaceAssets,
     refreshWorkspaceCounts,
     bumpWorkspaceRevision,
   } = useWorkspace();
@@ -168,21 +175,31 @@ export function PreFlightStudio({
   const [emailDialogOpen, setEmailDialogOpen] = React.useState(
     initialImportModal === 'email',
   );
+  const [urlDialogOpen, setUrlDialogOpen] = React.useState(
+    initialImportModal === 'url',
+  );
 
   // Live Analysis State
   const [analysis, setAnalysis] = React.useState<AnalyzeResultDTO | null>(null);
   const [analyzing, setAnalyzing] = React.useState(false);
   const [analyzeError, setAnalyzeError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+  const skipPreflightForContentRef = React.useRef<string | null>(null);
 
-  // Sync URL ?import=csv|email changes into dialog state
+  // Sync URL ?import=csv|email|url changes into dialog state
   React.useEffect(() => {
     if (initialImportModal === 'csv') {
       setCsvDialogOpen(true);
       setEmailDialogOpen(false);
+      setUrlDialogOpen(false);
     } else if (initialImportModal === 'email') {
       setEmailDialogOpen(true);
       setCsvDialogOpen(false);
+      setUrlDialogOpen(false);
+    } else if (initialImportModal === 'url') {
+      setUrlDialogOpen(true);
+      setCsvDialogOpen(false);
+      setEmailDialogOpen(false);
     }
   }, [initialImportModal]);
 
@@ -196,6 +213,13 @@ export function PreFlightStudio({
   const handleEmailDialogChange = (nextOpen: boolean) => {
     setEmailDialogOpen(nextOpen);
     if (!nextOpen && initialImportModal === 'email') {
+      router.replace('/submit', { scroll: false });
+    }
+  };
+
+  const handleUrlDialogChange = (nextOpen: boolean) => {
+    setUrlDialogOpen(nextOpen);
+    if (!nextOpen && initialImportModal === 'url') {
       router.replace('/submit', { scroll: false });
     }
   };
@@ -354,6 +378,12 @@ export function PreFlightStudio({
       setAnalysis(null);
       setAnalyzeError(null);
       setAnalyzing(false);
+      return;
+    }
+
+    // Preserve full Hybrid AI scan results just loaded from Scan Live URL until copy is edited
+    if (skipPreflightForContentRef.current === contentToScan) {
+      skipPreflightForContentRef.current = null;
       return;
     }
 
@@ -553,9 +583,7 @@ export function PreFlightStudio({
         });
 
         router.push(
-          persona === 'MARKETER'
-            ? '/campaigns'
-            : `/assets/${encodeURIComponent(reviseContext.assetId)}`,
+          `/queue?asset=${encodeURIComponent(reviseContext.assetId)}`,
         );
         return;
       }
@@ -578,6 +606,7 @@ export function PreFlightStudio({
             : null,
           actorName,
           actorRole,
+          analysisMode: 'full',
           metadata: buildMetadata(),
         }),
       });
@@ -600,15 +629,11 @@ export function PreFlightStudio({
       await refreshWorkspaceCounts();
       bumpWorkspaceRevision();
 
-      toast.success('Submitted for review', {
+      toast.success('Submitted for full AI & policy review', {
         description: title.trim(),
       });
 
-      if (persona === 'MARKETER') {
-        router.push('/campaigns');
-      } else {
-        router.push(newId ? `/assets/${encodeURIComponent(newId)}` : '/queue');
-      }
+      router.push(newId ? `/queue?asset=${encodeURIComponent(newId)}` : '/queue');
     } catch (err) {
       toast.error('Submission failed', {
         description:
@@ -618,6 +643,53 @@ export function PreFlightStudio({
       setSubmitting(false);
     }
   };
+
+  const handleUrlScanLoaded = React.useCallback(
+    (payload: ScannedUrlLoadPayload) => {
+      if (reviseContext) {
+        router.replace('/submit', { scroll: false });
+        setReviseContext(null);
+      }
+      setTemplateNoticeTitle(null);
+      setTitle(payload.title);
+      setProduct(payload.product);
+      setChannel(payload.channel);
+      setRawContent(payload.rawContent);
+      setDisclosureIdsUsed([]);
+      setEditorMode('write');
+
+      if (payload.channel === Channel.AFFILIATE_PAGE) {
+        patchChannelDraft({ monitoredUrl: payload.monitoredUrl });
+        if (payload.partnerSlugHint) {
+          const matched = partners.find(
+            (p) => p.slug === payload.partnerSlugHint,
+          );
+          if (matched) {
+            setAffiliatePartnerId(matched.id);
+          }
+        }
+      }
+
+      skipPreflightForContentRef.current = payload.rawContent.trim();
+      setAnalysis(payload.analysis);
+      setAnalyzeError(null);
+    },
+    [reviseContext, router, patchChannelDraft, partners],
+  );
+
+  const revisionsNeeded = React.useMemo(
+    () =>
+      workspaceAssets
+        .filter(
+          (a) =>
+            isOwnedMarketingAsset(a) &&
+            (a.status === 'CHANGES_REQUESTED' ||
+              a.status === 'STALE_RATE_DRIFT') &&
+            a.id !== reviseContext?.assetId,
+        )
+        .sort((a, b) => a.assetCode.localeCompare(b.assetCode)),
+    [workspaceAssets, reviseContext?.assetId],
+  );
 
   const insertedDisclosures = React.useMemo(() => {
     if (disclosureIdsUsed.length === 0) return [];
@@ -646,6 +718,13 @@ export function PreFlightStudio({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuItem onSelect={() => setUrlDialogOpen(true)}>
+              <Globe
+                className="h-3.5 w-3.5 text-ink-tertiary"
+                aria-hidden="true"
+              />
+              <span>Scan Live URL</span>
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setCsvDialogOpen(true)}>
               <FileSpreadsheet
                 className="h-3.5 w-3.5 text-ink-tertiary"
@@ -697,6 +776,44 @@ export function PreFlightStudio({
       <div className="max-w-6xl mx-auto px-6 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-8 items-start">
         {/* Left Calm Writing Canvas */}
         <div className="min-w-0 space-y-5">
+          {/* 1-Click Owned Campaigns Needing Revision Strip */}
+          {!reviseContext && revisionsNeeded.length > 0 && (
+            <div className="rounded-lg border border-warning-border bg-warning-bg/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <StatusDot tone="warning" className="shrink-0" />
+                <span className="text-xs font-medium text-warning-text shrink-0">
+                  Needs revision:
+                </span>
+                <span className="text-xs text-ink truncate">
+                  <span className="font-mono text-[11.5px] text-ink-secondary mr-1.5">
+                    {revisionsNeeded[0].assetCode}
+                  </span>
+                  <span className="font-medium">
+                    {revisionsNeeded[0].title}
+                  </span>
+                  {revisionsNeeded.length > 1 && (
+                    <span className="text-ink-tertiary ml-1.5 tabular-nums">
+                      (+{revisionsNeeded.length - 1} more)
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {revisionsNeeded.slice(0, 2).map((item, idx) => (
+                  <Link
+                    key={item.id}
+                    href={`/submit?revise=${encodeURIComponent(item.id)}`}
+                    className="inline-flex items-center h-7 px-2.5 rounded-md border border-warning-border bg-surface hover:bg-surface-hover text-xs font-medium text-ink whitespace-nowrap transition-colors duration-100"
+                  >
+                    {idx === 0
+                      ? 'Load into Studio'
+                      : `Load ${item.assetCode}`}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Quiet Revision Banner */}
           {reviseContext && (
             <div className="rounded-lg border border-warning-border bg-warning-bg px-4 py-3.5 space-y-1.5">
@@ -975,6 +1092,14 @@ export function PreFlightStudio({
                         {preset.label}
                       </button>
                     ))}
+                    <span className="text-line-strong">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setUrlDialogOpen(true)}
+                      className="text-ink-secondary hover:text-ink underline underline-offset-2 transition-colors duration-100 cursor-pointer"
+                    >
+                      Scan a live URL
+                    </button>
                   </div>
                 )}
               </div>
@@ -1012,6 +1137,12 @@ export function PreFlightStudio({
       <ForwardedEmailDialog
         open={emailDialogOpen}
         onOpenChange={handleEmailDialogChange}
+      />
+
+      <ScanUrlDialog
+        open={urlDialogOpen}
+        onOpenChange={handleUrlDialogChange}
+        onLoaded={handleUrlScanLoaded}
       />
     </>
   );

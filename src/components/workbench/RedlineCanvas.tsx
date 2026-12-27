@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { Code2, Edit3, RotateCcw, Save, ShieldAlert, Sparkles } from 'lucide-react';
 import { SEVERITY_RANK, type Severity } from '@/lib/domain/enums';
+import { formatDisplayPartnerUrl } from '@/lib/domain/rewrite-guard';
 import type {
   AssetSummaryDTO,
   AssetVersionDTO,
@@ -179,8 +180,11 @@ export function RedlineCanvas({
     asset.channel === 'PAID_SEARCH' &&
     Boolean(cf?.headline) &&
     cf?.headline?.trim() !== version.canonicalText.trim();
-  const displayUrl =
+  const rawDisplayUrl =
     cf?.displayUrl || cf?.monitoredUrl || asset.metadata?.sourceUrl || null;
+  const displayUrl = rawDisplayUrl
+    ? formatDisplayPartnerUrl(rawDisplayUrl)
+    : null;
 
   return (
     <div className="space-y-4">

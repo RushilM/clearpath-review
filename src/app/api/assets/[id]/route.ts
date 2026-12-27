@@ -20,6 +20,7 @@ import { resolveWorkspaceForRequest } from '@/lib/db/workspace';
 import { computeDeltaDiff } from '@/lib/engine/diff';
 import { findMatchingPrecedents } from '@/lib/engine/precedents';
 import { mapRateCardRowToDTO } from '@/lib/engine/rate-card';
+import { interpolateDisclosuresWithRateCards } from '@/lib/policy/interpolate-disclosure';
 import {
   findAssetByIdOrCode,
   jsonError,
@@ -96,13 +97,7 @@ export async function GET(
       db
         .select()
         .from(rateCardEntries)
-        .where(
-          and(
-            eq(rateCardEntries.workspaceId, workspaceId),
-            eq(rateCardEntries.product, assetRow.product),
-          ),
-        )
-        .limit(1),
+        .where(eq(rateCardEntries.workspaceId, workspaceId)),
       assetRow.affiliatePartnerId
         ? db
             .select()
@@ -203,13 +198,21 @@ export async function GET(
         });
     }
 
+    const matchingRateCardRow =
+      rateCardRows.find((rc) => rc.product === assetRow.product) ?? null;
+
+    const interpolatedDisclosures = interpolateDisclosuresWithRateCards(
+      disclosureRows.map((d) => mapDisclosureRowToDTO(d)),
+      rateCardRows,
+    );
+
     const detail: AssetDetailDTO & { queueIds: string[] } = {
       asset: assetSummary,
       versions,
       currentVersion,
       findings: mappedFindings,
       comments: commentRows.map(mapCommentRowToDTO),
-      rateCard: rateCardRows[0] ? mapRateCardRowToDTO(rateCardRows[0]) : null,
+      rateCard: matchingRateCardRow ? mapRateCardRowToDTO(matchingRateCardRow) : null,
       affiliatePartner: partnerRow
         ? mapAffiliatePartnerRowToDTO(partnerRow, partnerPlacementsCount)
         : null,
@@ -219,7 +222,7 @@ export async function GET(
       precedents,
       deltaDiff,
       auditEvents: auditRows.map(mapAuditEventRowToDTO),
-      disclosures: disclosureRows.map((d) => mapDisclosureRowToDTO(d)),
+      disclosures: interpolatedDisclosures,
       queueIds,
     };
 

@@ -1,16 +1,17 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
 import {
-  ActorRoleSchema,
   AssetStatus,
   AuditEventType,
   RiskTier,
   type Product,
 } from '@/lib/domain/enums';
 import { computeSlaDueAt } from '@/lib/domain/state-machine';
-import type { AssetMetadata } from '@/lib/domain/types';
+import {
+  ImportCsvPayloadSchema,
+  type AssetMetadata,
+} from '@/lib/domain/types';
 import { appendAuditEvent } from '@/lib/db/audit';
 import { db } from '@/lib/db/client';
 import {
@@ -37,13 +38,6 @@ import {
 
 export const runtime = 'nodejs';
 
-const ImportCsvRequestSchema = z.object({
-  csvText: z.string().min(1, 'CSV content is required.'),
-  commit: z.boolean().optional().default(false),
-  actorName: z.string().trim().min(1).optional().default('Maya Patel'),
-  actorRole: ActorRoleSchema.optional().default('COMPLIANCE_REVIEWER'),
-});
-
 export async function POST(request: Request) {
   try {
     const { workspaceId, applyCookie } = await resolveWorkspaceForRequest(request);
@@ -53,7 +47,7 @@ export async function POST(request: Request) {
       return applyCookie(parsedBody.response);
     }
 
-    const validation = ImportCsvRequestSchema.safeParse(parsedBody.data);
+    const validation = ImportCsvPayloadSchema.safeParse(parsedBody.data);
     if (!validation.success) {
       return applyCookie(
         jsonError(
@@ -163,13 +157,8 @@ export async function POST(request: Request) {
       );
     }
 
-    // Commit mode: insert every parsed row as a real asset + immutable v1 + findings
+    // Commit mode: insert every parsed row atomically inside a single transaction
     const batchId = `IMP-${crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
-    let nextSeq = await getNextAssetSequenceNumber(db, workspaceId);
-    const { reviewerRows, openCountByReviewerId } = await loadReviewerWorkloads(
-      db,
-      workspaceId,
-    );
 
     const createdAssets: Array<{
       id: string;
@@ -180,6 +169,12 @@ export async function POST(request: Request) {
     }> = [];
 
     await db.transaction(async (tx) => {
+      let nextSeq = await getNextAssetSequenceNumber(tx, workspaceId);
+      const { reviewerRows, openCountByReviewerId } = await loadReviewerWorkloads(
+        tx,
+        workspaceId,
+      );
+
       for (const { item, rawCopy, matchedPartner, analysis } of analyzedRows) {
         const assetCode = formatAssetCode(nextSeq++);
         const assetId = assetCode;

@@ -2,7 +2,14 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
 import {
   ACTOR_ROLE_LABELS,
   ACTOR_ROLE_VALUES,
@@ -18,6 +25,7 @@ import type {
 } from '@/lib/domain/types';
 import { formatDateShort, formatRelativeTime, shortHash } from '@/lib/utils';
 import {
+  Button,
   Input,
   Select,
   SimpleTooltip,
@@ -30,6 +38,9 @@ interface AuditLogTabProps {
   events: AuditEventDTO[];
   verification: AuditChainVerification | null;
   loading: boolean;
+  exporting?: boolean;
+  onVerifyChain?: () => Promise<AuditChainVerification | null>;
+  onDownloadExaminerJson?: () => Promise<void>;
 }
 
 function getActionDotTone(eventType: AuditEventType): StatusDotTone {
@@ -120,12 +131,100 @@ export function AuditLogTab({
   events,
   verification,
   loading,
+  exporting = false,
+  onVerifyChain,
+  onDownloadExaminerJson,
 }: AuditLogTabProps) {
   const { workspaceAssets } = useWorkspace();
   const [search, setSearch] = React.useState('');
   const [eventTypeFilter, setEventTypeFilter] = React.useState<string>('ALL');
   const [roleFilter, setRoleFilter] = React.useState<string>('ALL');
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
+  const [verifying, setVerifying] = React.useState(false);
+  const [localVerification, setLocalVerification] =
+    React.useState<AuditChainVerification | null>(null);
+  const [localExporting, setLocalExporting] = React.useState(false);
+
+  React.useEffect(() => {
+    setLocalVerification(verification);
+  }, [verification]);
+
+  const activeVerification = localVerification ?? verification;
+
+  const handleVerifyChainClick = async () => {
+    setVerifying(true);
+    try {
+      let result: AuditChainVerification | null = null;
+      if (onVerifyChain) {
+        result = await onVerifyChain();
+      } else {
+        const res = await fetch('/api/audit', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error(`Chain verification failed (HTTP ${res.status})`);
+        }
+        const data = (await res.json()) as {
+          verification?: AuditChainVerification;
+        };
+        result = data.verification ?? null;
+      }
+
+      if (result) {
+        setLocalVerification(result);
+        if (result.valid) {
+          toast.success('SHA-256 chain verified', {
+            description: `All ${result.totalEvents} audit entries verified unbroken${result.latestEventHash ? ` (head ${shortHash(result.latestEventHash, 10)})` : ''}.`,
+          });
+        } else {
+          toast.error('Audit chain integrity break detected', {
+            description: `Hash mismatch detected at entry #${result.brokenSeqNo}.`,
+          });
+        }
+      }
+    } catch (err) {
+      toast.error('Unable to verify SHA-256 chain', {
+        description:
+          err instanceof Error ? err.message : 'Verification request failed.',
+      });
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleDownloadClick = async () => {
+    if (onDownloadExaminerJson) {
+      await onDownloadExaminerJson();
+      return;
+    }
+    setLocalExporting(true);
+    try {
+      const res = await fetch('/api/audit/export?download=1', {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        throw new Error(`Export failed (HTTP ${res.status})`);
+      }
+      const packet: unknown = await res.json();
+      const blob = new Blob([JSON.stringify(packet, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `clearpath-examiner-packet-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('Examiner JSON exported');
+    } catch (err) {
+      toast.error('Failed to download Examiner JSON', {
+        description:
+          err instanceof Error ? err.message : 'Export request failed.',
+      });
+    } finally {
+      setLocalExporting(false);
+    }
+  };
 
   const assetsById = React.useMemo(() => {
     const map = new Map<string, AssetSummaryDTO>();
@@ -158,41 +257,73 @@ export function AuditLogTab({
 
   return (
     <div className="space-y-4">
-      {/* Quiet Hash-Chain Integrity Banner */}
-      {verification && (
-        <div className="rounded-lg border border-line bg-canvas px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 flex-wrap min-w-0">
-            <StatusDot
-              tone={verification.valid ? 'success' : 'danger'}
-              emphasis="semantic"
-              label={
-                <span className="tabular-nums">
-                  {verification.valid
-                    ? `Verified · ${verification.totalEvents} chained entries`
-                    : `Integrity break at entry #${verification.brokenSeqNo}`}
-                </span>
-              }
-            />
-            {verification.latestEventHash && (
+      {/* Cryptographic Hash-Chain Integrity & Examiner Export Bar */}
+      <div className="rounded-lg border border-line bg-canvas px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-3 flex-wrap">
+            {activeVerification ? (
+              <StatusDot
+                tone={activeVerification.valid ? 'success' : 'danger'}
+                emphasis="semantic"
+                label={
+                  <span className="tabular-nums">
+                    {activeVerification.valid
+                      ? `SHA-256 Chain Verified · ${activeVerification.totalEvents} entries`
+                      : `Integrity break at entry #${activeVerification.brokenSeqNo}`}
+                  </span>
+                }
+              />
+            ) : (
+              <StatusDot
+                tone="neutral"
+                label="Loading SHA-256 audit chain..."
+              />
+            )}
+            {activeVerification?.latestEventHash && (
               <SimpleTooltip
                 content={
                   <span className="font-mono text-[11px] break-all">
-                    Head SHA-256: {verification.latestEventHash}
+                    Head SHA-256: {activeVerification.latestEventHash}
                   </span>
                 }
               >
                 <span className="font-mono text-[11px] text-ink-tertiary cursor-default">
-                  head {shortHash(verification.latestEventHash, 10)}
+                  head {shortHash(activeVerification.latestEventHash, 10)}
                 </span>
               </SimpleTooltip>
             )}
           </div>
-
-          <span className="text-xs text-ink-tertiary tabular-nums">
-            25-month retention · Reg B / Reg Z / Reg N
-          </span>
+          <div className="text-xs text-ink-tertiary tabular-nums">
+            25-month immutable retention · Reg B / Reg Z / Reg N
+            {activeVerification?.verifiedAt
+              ? ` · Verified ${formatRelativeTime(activeVerification.verifiedAt)}`
+              : ''}
+          </div>
         </div>
-      )}
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            variant="outline"
+            size="sm"
+            loading={verifying}
+            disabled={loading}
+            onClick={() => void handleVerifyChainClick()}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-ink-tertiary" />
+            Verify SHA-256 Chain
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={exporting || localExporting}
+            disabled={loading}
+            onClick={() => void handleDownloadClick()}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download Examiner JSON
+          </Button>
+        </div>
+      </div>
 
       {/* Search & Filter Controls */}
       <div className="flex flex-wrap items-center gap-2.5">
@@ -261,7 +392,8 @@ export function AuditLogTab({
             No audit entries match your filters.
           </div>
         ) : (
-          <table className="table-fixed w-full border-collapse text-left">
+          <div className="overflow-x-auto">
+            <table className="table-fixed w-full min-w-[780px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-canvas text-xs font-medium text-ink-tertiary">
                 <th scope="col" className="w-[130px] py-2.5 px-4 font-medium">
@@ -452,6 +584,7 @@ export function AuditLogTab({
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </div>

@@ -2,16 +2,16 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { toast } from 'sonner';
-import { ArrowUpRight, CheckCircle2 } from 'lucide-react';
-import { PRODUCT_LABELS } from '@/lib/domain/enums';
-import type { AssetSummaryDTO } from '@/lib/domain/types';
+import { ArrowUpRight, CheckCircle2, RefreshCw } from 'lucide-react';
+import { Channel, PRODUCT_LABELS } from '@/lib/domain/enums';
+import type { AffiliatePartnerDTO, AssetSummaryDTO } from '@/lib/domain/types';
 import { formatDateShort } from '@/lib/utils';
 import { Button, StatusDot, type StatusDotTone } from '@/components/ui';
-import { useWorkspace } from '@/components/shell';
 
 interface ExpiringApprovalsTabProps {
   expiringAssets: AssetSummaryDTO[];
+  partners?: AffiliatePartnerDTO[];
+  onSelectPartner?: (partnerId: string) => void;
 }
 
 function getDaysRemaining(expiresAt: string | null): number | null {
@@ -44,12 +44,16 @@ function resolveExpiryStatus(asset: AssetSummaryDTO): {
 
 export function ExpiringApprovalsTab({
   expiringAssets,
+  partners = [],
+  onSelectPartner,
 }: ExpiringApprovalsTabProps) {
-  const { actorName, actorRole } = useWorkspace();
-  const [requestingId, setRequestingId] = React.useState<string | null>(null);
-  const [requestedIds, setRequestedIds] = React.useState<Set<string>>(
-    () => new Set(),
-  );
+  const partnersById = React.useMemo(() => {
+    const map = new Map<string, AffiliatePartnerDTO>();
+    for (const p of partners) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [partners]);
 
   const sorted = React.useMemo(() => {
     return [...expiringAssets].sort((a, b) => {
@@ -58,51 +62,6 @@ export function ExpiringApprovalsTab({
       return da - db;
     });
   }, [expiringAssets]);
-
-  const handleRequestRenewal = async (asset: AssetSummaryDTO) => {
-    setRequestingId(asset.id);
-    try {
-      const expiryLabel = asset.expiresAt
-        ? formatDateShort(asset.expiresAt)
-        : 'upcoming window';
-      const res = await fetch(
-        `/api/assets/${encodeURIComponent(asset.id)}/comments`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            authorName: actorName,
-            authorRole: actorRole,
-            body: `Renewal re-attestation requested for ${asset.assetCode} ahead of promotional approval expiration (${expiryLabel}).`,
-          }),
-        },
-      );
-
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(
-          body.error || `Renewal request failed (HTTP ${res.status})`,
-        );
-      }
-
-      setRequestedIds((prev) => {
-        const next = new Set(prev);
-        next.add(asset.id);
-        return next;
-      });
-
-      toast.success('Renewal requested', {
-        description: `Logged renewal request for ${asset.assetCode} in the audit trail.`,
-      });
-    } catch (err) {
-      toast.error('Could not request renewal', {
-        description:
-          err instanceof Error ? err.message : 'Unable to record request.',
-      });
-    } finally {
-      setRequestingId(null);
-    }
-  };
 
   if (sorted.length === 0) {
     return (
@@ -124,7 +83,7 @@ export function ExpiringApprovalsTab({
 
   return (
     <div className="w-full overflow-x-auto bg-surface">
-      <table className="table-fixed w-full border-collapse text-left">
+      <table className="table-fixed w-full min-w-[880px] border-collapse text-left">
         <thead>
           <tr className="border-b border-line bg-canvas">
             <th
@@ -135,31 +94,31 @@ export function ExpiringApprovalsTab({
             </th>
             <th
               scope="col"
-              className="w-[128px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+              className="w-[124px] py-3 px-4 text-xs font-medium text-ink-tertiary"
             >
               Product
             </th>
             <th
               scope="col"
-              className="w-[132px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+              className="w-[136px] py-3 px-4 text-xs font-medium text-ink-tertiary"
             >
               Partner
             </th>
             <th
               scope="col"
-              className="w-[132px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+              className="w-[136px] py-3 px-4 text-xs font-medium text-ink-tertiary"
             >
               Status
             </th>
             <th
               scope="col"
-              className="w-[100px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+              className="w-[96px] py-3 px-4 text-xs font-medium text-ink-tertiary"
             >
               Expiration
             </th>
             <th
               scope="col"
-              className="w-[228px] py-3 px-6 text-xs font-medium text-ink-tertiary text-right"
+              className="w-[180px] py-3 px-4 text-xs font-medium text-ink-tertiary text-right"
             >
               Action
             </th>
@@ -168,7 +127,12 @@ export function ExpiringApprovalsTab({
         <tbody className="divide-y divide-line-subtle">
           {sorted.map((asset) => {
             const status = resolveExpiryStatus(asset);
-            const alreadyRequested = requestedIds.has(asset.id);
+            const isAffiliate =
+              Boolean(asset.affiliatePartnerId) ||
+              asset.channel === Channel.AFFILIATE_PAGE;
+            const partner = asset.affiliatePartnerId
+              ? partnersById.get(asset.affiliatePartnerId)
+              : undefined;
 
             return (
               <tr
@@ -176,9 +140,12 @@ export function ExpiringApprovalsTab({
                 className="hover:bg-canvas transition-colors duration-100 ease-out"
               >
                 <td className="py-3.5 px-6 min-w-0">
-                  <div className="text-[13.5px] font-medium text-ink truncate">
+                  <Link
+                    href={`/assets/${encodeURIComponent(asset.id)}`}
+                    className="block text-[13.5px] font-medium text-ink hover:underline truncate"
+                  >
                     {asset.title}
-                  </div>
+                  </Link>
                   <div className="text-xs text-ink-tertiary tabular-nums truncate">
                     {asset.assetCode}
                   </div>
@@ -187,7 +154,17 @@ export function ExpiringApprovalsTab({
                   {PRODUCT_LABELS[asset.product]}
                 </td>
                 <td className="py-3.5 px-4 text-[13px] text-ink-secondary truncate">
-                  {asset.affiliatePartnerName || 'Internal owned'}
+                  {asset.affiliatePartnerId && onSelectPartner ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPartner(asset.affiliatePartnerId!)}
+                      className="text-left text-ink-secondary hover:text-ink hover:underline truncate max-w-full cursor-pointer"
+                    >
+                      {asset.affiliatePartnerName || partner?.name || 'Affiliate partner'}
+                    </button>
+                  ) : (
+                    asset.affiliatePartnerName || 'Internal owned'
+                  )}
                 </td>
                 <td className="py-3.5 px-4 whitespace-nowrap">
                   <StatusDot
@@ -202,23 +179,40 @@ export function ExpiringApprovalsTab({
                 <td className="py-3.5 px-4 text-xs text-ink-secondary tabular-nums whitespace-nowrap">
                   {formatDateShort(asset.expiresAt)}
                 </td>
-                <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                  <div className="inline-flex items-center justify-end gap-2">
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      loading={requestingId === asset.id}
-                      disabled={alreadyRequested}
-                      onClick={() => void handleRequestRenewal(asset)}
-                    >
-                      {alreadyRequested ? 'Renewal sent' : 'Request Renewal'}
-                    </Button>
+                <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                  <div className="inline-flex items-center justify-end gap-1.5">
+                    {!isAffiliate ? (
+                      <Link
+                        href={`/submit?revise=${encodeURIComponent(asset.id)}`}
+                        className="h-7 px-2.5 rounded-md border border-line bg-surface hover:bg-surface-hover hover:border-line-strong text-xs font-medium text-ink inline-flex items-center gap-1 transition-colors duration-100"
+                      >
+                        <RefreshCw className="h-3 w-3 text-ink-tertiary" />
+                        Renew Copy
+                      </Link>
+                    ) : partner?.portalToken ? (
+                      <Link
+                        href={`/partner/${encodeURIComponent(partner.portalToken)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-7 px-2.5 rounded-md border border-line bg-surface hover:bg-surface-hover hover:border-line-strong text-xs font-medium text-ink inline-flex items-center gap-1 transition-colors duration-100"
+                      >
+                        Partner Portal
+                        <ArrowUpRight className="h-3 w-3 text-ink-tertiary" />
+                      </Link>
+                    ) : asset.affiliatePartnerId && onSelectPartner ? (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => onSelectPartner(asset.affiliatePartnerId!)}
+                      >
+                        Inspect Partner
+                      </Button>
+                    ) : null}
                     <Link
                       href={`/assets/${encodeURIComponent(asset.id)}`}
-                      className="h-7 px-2 rounded-md text-xs font-medium text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors duration-100"
+                      className="h-7 px-2 rounded-md text-xs font-medium text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center transition-colors duration-100"
                     >
                       View
-                      <ArrowUpRight className="h-3 w-3" />
                     </Link>
                   </div>
                 </td>

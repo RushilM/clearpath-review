@@ -1,5 +1,5 @@
-import { ApprovedLibraryClient } from '@/components/marketer/ApprovedLibraryClient';
+import { redirect } from 'next/navigation';
 
-export default function ApprovedLibraryPage() {
-  return <ApprovedLibraryClient />;
+export default function LibraryRedirectPage() {
+  redirect('/policy?tab=disclosures');
 }

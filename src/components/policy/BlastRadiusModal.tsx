@@ -9,6 +9,10 @@ import type {
   RateCardCascadeResult,
   RateCardEntryDTO,
 } from '@/lib/domain/types';
+import {
+  computeAmortizedMonthlyPayment,
+  interpolateDisclosureBody,
+} from '@/lib/policy/interpolate-disclosure';
 import { formatApr, formatCurrency } from '@/lib/utils';
 import {
   Button,
@@ -116,6 +120,8 @@ export function BlastRadiusModal({
   const [annualFee, setAnnualFee] = React.useState('');
   const [promoExpiresAt, setPromoExpiresAt] = React.useState('');
   const [repExampleText, setRepExampleText] = React.useState('');
+  const [repExampleManuallyEdited, setRepExampleManuallyEdited] =
+    React.useState(false);
 
   const [preview, setPreview] = React.useState<RateCardCascadePreview | null>(
     null,
@@ -148,9 +154,95 @@ export function BlastRadiusModal({
       rateCard.promoExpiresAt ? rateCard.promoExpiresAt.slice(0, 10) : '',
     );
     setRepExampleText(rateCard.repExampleText || '');
+    setRepExampleManuallyEdited(false);
     setPreview(null);
     setError(null);
   }, [open, rateCard]);
+
+  // Live amortized monthly payment & representative example preview as rates change
+  const liveRepSync = React.useMemo(() => {
+    if (!rateCard) {
+      return {
+        nextPayment: null as number | null,
+        paymentChanged: false,
+        syncedExample: '',
+      };
+    }
+
+    const nextMinApr = parseNullableNumber(minApr);
+    const nextMaxApr = parseNullableNumber(maxApr);
+    const nextBaseRate = parseNullableNumber(baseRate);
+    const nextIntroApr = parseNullableNumber(introApr);
+    const nextIntroMonths = parseNullableNumber(introMonths);
+    const nextOrigMin = parseNullableNumber(origMin);
+    const nextOrigMax = parseNullableNumber(origMax);
+    const nextAnnualFee = parseNullableNumber(annualFee);
+
+    const effectiveRate =
+      rateCard.product === Product.MORTGAGE_PREQUAL
+        ? (nextBaseRate ?? nextMinApr)
+        : nextMinApr;
+
+    const computedPayment =
+      effectiveRate !== null &&
+      rateCard.repLoanAmount != null &&
+      rateCard.repTermMonths != null
+        ? computeAmortizedMonthlyPayment(
+            rateCard.repLoanAmount,
+            effectiveRate,
+            rateCard.repTermMonths,
+          )
+        : rateCard.repMonthlyPayment;
+
+    const paymentChanged =
+      computedPayment !== null &&
+      rateCard.repMonthlyPayment !== null &&
+      Math.abs(computedPayment - rateCard.repMonthlyPayment) >= 0.01;
+
+    const syncedExample = interpolateDisclosureBody(
+      {
+        product: rateCard.product,
+        body: rateCard.repExampleText || '',
+      },
+      {
+        product: rateCard.product,
+        minApr: nextMinApr,
+        maxApr: nextMaxApr,
+        baseRate: nextBaseRate,
+        introApr: nextIntroApr,
+        introMonths: nextIntroMonths,
+        originationFeeMinPct: nextOrigMin,
+        originationFeeMaxPct: nextOrigMax,
+        annualFee: nextAnnualFee,
+        repLoanAmount: rateCard.repLoanAmount,
+        repTermMonths: rateCard.repTermMonths,
+        repMonthlyPayment: computedPayment,
+      },
+    );
+
+    return {
+      nextPayment: computedPayment,
+      paymentChanged,
+      syncedExample,
+    };
+  }, [
+    rateCard,
+    minApr,
+    maxApr,
+    baseRate,
+    introApr,
+    introMonths,
+    origMin,
+    origMax,
+    annualFee,
+  ]);
+
+  React.useEffect(() => {
+    if (!open || !rateCard || repExampleManuallyEdited) return;
+    if (liveRepSync.syncedExample) {
+      setRepExampleText(liveRepSync.syncedExample);
+    }
+  }, [open, rateCard, repExampleManuallyEdited, liveRepSync.syncedExample]);
 
   const buildPatch = React.useCallback(() => {
     if (!rateCard) return {};
@@ -188,7 +280,10 @@ export function BlastRadiusModal({
     ) {
       patch.promoExpiresAt = nextPromo;
     }
-    if (repExampleText.trim() !== rateCard.repExampleText.trim()) {
+    if (
+      repExampleManuallyEdited &&
+      repExampleText.trim() !== rateCard.repExampleText.trim()
+    ) {
       patch.repExampleText = repExampleText.trim();
     }
 
@@ -205,6 +300,7 @@ export function BlastRadiusModal({
     annualFee,
     promoExpiresAt,
     repExampleText,
+    repExampleManuallyEdited,
   ]);
 
   const hasChanges = React.useMemo(
@@ -501,14 +597,31 @@ export function BlastRadiusModal({
           </div>
 
           <div>
-            <FieldLabel htmlFor="rc-rep-example">
-              Representative example (Reg Z)
-            </FieldLabel>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <FieldLabel htmlFor="rc-rep-example" className="mb-0">
+                Representative example (Reg Z)
+              </FieldLabel>
+              {liveRepSync.paymentChanged &&
+                rateCard.repMonthlyPayment !== null &&
+                liveRepSync.nextPayment !== null && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-info-bg border border-info-border text-[11px] font-medium text-info-text tabular-nums">
+                    Auto-synced on publish (
+                    {formatCurrency(rateCard.repMonthlyPayment, {
+                      decimals: 2,
+                    })}{' '}
+                    → {formatCurrency(liveRepSync.nextPayment, { decimals: 2 })}
+                    /mo)
+                  </span>
+                )}
+            </div>
             <Textarea
               id="rc-rep-example"
               rows={2}
               value={repExampleText}
-              onChange={(e) => setRepExampleText(e.target.value)}
+              onChange={(e) => {
+                setRepExampleManuallyEdited(true);
+                setRepExampleText(e.target.value);
+              }}
               className="min-h-[56px] text-xs"
             />
           </div>

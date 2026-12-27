@@ -15,6 +15,7 @@ import {
   formatDateShort,
 } from '@/lib/utils';
 import { Button, StatusDot } from '@/components/ui';
+import { useWorkspace } from '@/components/shell';
 import { BlastRadiusModal } from '@/components/policy/BlastRadiusModal';
 
 interface RateCardTabProps {
@@ -30,6 +31,7 @@ export function RateCardTab({
   canEdit,
   onRateCardUpdated,
 }: RateCardTabProps) {
+  const { setPersona } = useWorkspace();
   const [editingCard, setEditingCard] = React.useState<RateCardEntryDTO | null>(
     null,
   );
@@ -56,6 +58,30 @@ export function RateCardTab({
 
   return (
     <div className="space-y-5">
+      {/* Quiet Read-Only Indicator for Marketer / Affiliate Ops */}
+      {!canEdit && (
+        <div className="rounded-lg border border-line bg-canvas px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-ink-secondary">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-line bg-surface text-[11px] font-medium text-ink-secondary">
+              Read-only
+            </span>
+            <span>
+              Rate cards are authoritative policy data. Switch to Compliance or
+              Legal to edit rates and run a Blast Radius cascade.
+            </span>
+          </div>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() =>
+              setPersona('COMPLIANCE_REVIEWER', { stayOnCurrentPage: true })
+            }
+          >
+            Switch to Compliance
+          </Button>
+        </div>
+      )}
+
       {/* Post-Cascade Summary Callout */}
       {lastCascade && (
         <div className="rounded-lg border border-warning-border bg-warning-bg p-4 space-y-3">
@@ -133,7 +159,7 @@ export function RateCardTab({
                       </p>
                     </div>
 
-                    {canEdit && (
+                    {canEdit ? (
                       <Button
                         variant="outline"
                         size="xs"
@@ -141,6 +167,10 @@ export function RateCardTab({
                       >
                         Update Rate
                       </Button>
+                    ) : (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-line bg-canvas text-[11px] font-medium text-ink-tertiary shrink-0">
+                        Read-only
+                      </span>
                     )}
                   </div>
 

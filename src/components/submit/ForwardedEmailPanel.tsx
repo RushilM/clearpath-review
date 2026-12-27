@@ -13,6 +13,7 @@ import {
   type Product,
   type Severity,
 } from '@/lib/domain/enums';
+import { formatDisplayPartnerUrl } from '@/lib/domain/rewrite-guard';
 import type {
   AffiliatePartnerDTO,
   AnalyzeResultDTO,
@@ -62,54 +63,77 @@ interface ParseEmailResponse {
   matchedPartner?: AffiliatePartnerDTO | null;
 }
 
-const SAMPLE_EMAILS: ReadonlyArray<{
+function formatRelativeYmd(offsetDays: number): string {
+  return new Date(Date.now() + offsetDays * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function formatRelativeEmailHeaderDate(offsetHours: number): string {
+  return new Date(Date.now() + offsetHours * 3_600_000).toUTCString();
+}
+
+interface SampleEmailOption {
   id: string;
   label: string;
   rawEmail: string;
-}> = [
-  {
-    id: 'partner-rate-table',
-    label: 'Partner rate table email',
-    rawEmail: `From: Jordan Alvarez <jordan.alvarez@ratepulse.example.com>
-To: compliance@clearpathfinancial.com
-Date: Mon, 12 Oct 2026 10:14:00 -0400
-Subject: Fwd: Q4 RatePulse Personal Loan Rate Table Update
-Partner: RatePulse Financial
-Target Launch: 2026-10-20
-URL: /mock-affiliates/ratepulse-loans
+}
 
-Hi team,
+function buildSampleEmails(): SampleEmailOption[] {
+  const partnerUrl = formatDisplayPartnerUrl('/mock-affiliates/ratepulse-loans');
+  const launchAffiliate = formatRelativeYmd(4);
+  const launchCard = formatRelativeYmd(6);
 
-Forwarding this over from RatePulse — they want to push our updated Personal Loan comparison row live next Tuesday. Can you please review?
-
-Proposed Copy:
-ClearPath Financial Personal Loans — Top Editor's Choice for Debt Consolidation! Rates starting as low as 5.49% with no hidden fees and instant funding directly to your bank account. Borrow up to $40,000 today!
-
-Thanks,
-Jordan Alvarez`,
-  },
-  {
-    id: 'mortgage-landing',
-    label: 'Mortgage landing page email',
-    rawEmail: `From: Devon Brooks <devon.brooks@clearpathfinancial.com>
-To: compliance@clearpathfinancial.com
-Date: Tue, 13 Oct 2026 14:32:00 -0400
-Subject: Fwd: Fall 30-Year Fixed Mortgage Prequal Landing Page Copy
-Product: Mortgage Prequalification
-Channel: Owned Web
-Target Launch: 2026-10-25
-
-Hey team,
-
-Please review our fall mortgage landing hero block before creative locks tonight:
-
-Proposed Copy:
-Get pre-approved for your 30-year fixed mortgage in minutes! Lock in a 5.75% rate with an estimated monthly payment of $1,896.61/mo on a $325,000 home purchase. Zero credit impact to apply and guaranteed approval for qualified borrowers.
-
-Best,
-Devon Brooks`,
-  },
-];
+  return [
+    {
+      id: 'EMAIL-SAMPLE-AFFILIATE',
+      label: 'RatePulse affiliate banner email',
+      rawEmail: [
+        'From: Samira Chen <samira.chen@clearpath.com>',
+        'To: compliance@clearpath.com',
+        `Date: ${formatRelativeEmailHeaderDate(-3)}`,
+        'Subject: Fwd: URGENT - RatePulse Financial Q1 Personal Loan Promo Banner (Need sign-off for launch)',
+        'Product: Personal Loan',
+        'Channel: Affiliate Page',
+        'Partner: RatePulse Financial',
+        `Target Launch: ${launchAffiliate}`,
+        `URL: ${partnerUrl}`,
+        '',
+        'Hey team — forwarding the updated personal loan widget copy from RatePulse Financial.',
+        '',
+        '---------- Forwarded message ---------',
+        'From: Jordan at RatePulse <partners@ratepulsefinancial.com>',
+        'Subject: ClearPath Q1 Personal Loan Hero Card',
+        '',
+        'Hi Samira, here is the copy we want to push live on our personal loans comparison page:',
+        '',
+        'ClearPath Personal Loans — Rates starting at 5.99% APR with NO HIDDEN FEES! Consolidate up to $40,000 and get instant funding directly to your checking account.',
+        '',
+        'Let us know if we are good to publish!',
+      ].join('\n'),
+    },
+    {
+      id: 'EMAIL-SAMPLE-CARD',
+      label: 'Summit Card cashback email draft',
+      rawEmail: [
+        'From: Alex Rivera <alex.rivera@clearpath.com>',
+        'To: compliance@clearpath.com',
+        `Date: ${formatRelativeEmailHeaderDate(-1)}`,
+        'Subject: Fwd: Need compliance review — Summit Card Spring Cashback Email Blast',
+        'Product: Credit Card',
+        'Channel: Email',
+        `Target Launch: ${launchCard}`,
+        'Email Subject: FINAL NOTICE: Unlock 0% APR for 15 Months + Up to 5% Cash Back!',
+        '',
+        '--- Copy ---',
+        'Get the ClearPath Summit Card with 0% APR for 15 months and a $0 annual fee! Earn up to 5% cash back on everyday purchases plus a $500 cash bonus when you open your account today.',
+        '',
+        'Thanks,',
+        'Alex',
+      ].join('\n'),
+    },
+  ];
+}
 
 export interface ForwardedEmailPanelProps {
   onSuccessClose?: () => void;
@@ -120,12 +144,13 @@ export function ForwardedEmailPanel({
 }: ForwardedEmailPanelProps) {
   const router = useRouter();
   const {
-    persona,
     actorName,
     actorRole,
     refreshWorkspaceCounts,
     bumpWorkspaceRevision,
   } = useWorkspace();
+
+  const sampleEmails = React.useMemo(() => buildSampleEmails(), []);
 
   const [rawEmail, setRawEmail] = React.useState('');
   const [parsing, setParsing] = React.useState(false);
@@ -185,7 +210,7 @@ export function ForwardedEmailPanel({
     }
   }, []);
 
-  const handleLoadSample = (sample: (typeof SAMPLE_EMAILS)[number]) => {
+  const handleLoadSample = (sample: SampleEmailOption) => {
     setRawEmail(sample.rawEmail);
     void runParseEmail(sample.rawEmail);
   };
@@ -215,6 +240,7 @@ export function ForwardedEmailPanel({
           affiliatePartnerId: result.matchedPartner?.id ?? null,
           actorName,
           actorRole,
+          analysisMode: 'full',
           metadata,
         }),
       });
@@ -237,16 +263,12 @@ export function ForwardedEmailPanel({
       await refreshWorkspaceCounts();
       bumpWorkspaceRevision();
 
-      toast.success('Submitted for review', {
+      toast.success('Submitted for full AI & policy review', {
         description: editTitle.trim(),
       });
 
       onSuccessClose?.();
-      if (persona === 'MARKETER') {
-        router.push('/campaigns');
-      } else {
-        router.push(newId ? `/assets/${encodeURIComponent(newId)}` : '/queue');
-      }
+      router.push(newId ? `/queue?asset=${encodeURIComponent(newId)}` : '/queue');
     } catch (err) {
       setError(
         err instanceof Error
@@ -273,7 +295,7 @@ export function ForwardedEmailPanel({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-ink-tertiary mr-1">Sample emails:</span>
-          {SAMPLE_EMAILS.map((sample) => (
+          {sampleEmails.map((sample) => (
             <Button
               key={sample.id}
               variant="outline"

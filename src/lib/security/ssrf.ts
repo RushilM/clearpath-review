@@ -1,4 +1,6 @@
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { sha256Hex } from './crypto';
 
@@ -290,6 +292,16 @@ function isBlockedIpv6Groups(g: number[]): boolean {
     return true;
   }
 
+  // 2002::/16 — 6to4 (embeds IPv4 in g1/g2; always block to prevent IPv4 bypasses)
+  if (g0 === 0x2002) {
+    return true;
+  }
+
+  // 2001:0000::/32 — Teredo tunneling (embeds obfuscated IPv4; always block)
+  if (g0 === 0x2001 && g1 === 0x0000) {
+    return true;
+  }
+
   return false;
 }
 
@@ -551,10 +563,233 @@ async function readStreamWithLimit(
   return Buffer.concat(chunks);
 }
 
+interface PinnedHttpOutcome {
+  status: number;
+  location: string | null;
+  contentType: string | null;
+  body: Buffer;
+}
+
+/**
+ * Executes a single HTTP/HTTPS GET pinned strictly to the validated IP address
+ * (eliminating DNS-rebinding TOCTOU between validateExternalUrl and socket dial)
+ * while preserving TLS SNI + certificate verification against the original host.
+ */
+function pinnedHttpGet(
+  validated: ValidatedExternalUrl,
+  options: { timeoutMs: number; maxBytes: number },
+): Promise<PinnedHttpOutcome> {
+  return new Promise<PinnedHttpOutcome>((resolve, reject) => {
+    const pinned = validated.resolvedAddresses[0];
+    if (!pinned || isBlockedIp(pinned.address)) {
+      reject(
+        new SsrfError(
+          'BLOCKED_IP',
+          `No safe public IP address available for "${validated.hostname}".`,
+        ),
+      );
+      return;
+    }
+
+    const isHttps = validated.url.protocol === 'https:';
+    const port = validated.url.port
+      ? Number.parseInt(validated.url.port, 10)
+      : isHttps
+        ? 443
+        : 80;
+    const reqPath = `${validated.url.pathname || '/'}${validated.url.search || ''}`;
+
+    let settled = false;
+    const fail = (err: SsrfError) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    };
+    const succeed = (outcome: PinnedHttpOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(outcome);
+    };
+
+    const pinnedLookup = (
+      _hostname: string,
+      lookupOpts: unknown,
+      callback: (...args: unknown[]) => void,
+    ) => {
+      if (
+        typeof lookupOpts === 'object' &&
+        lookupOpts !== null &&
+        'all' in lookupOpts &&
+        (lookupOpts as { all?: boolean }).all
+      ) {
+        callback(null, [
+          {
+            address: pinned.address,
+            family: pinned.family === 6 ? 6 : 4,
+          },
+        ]);
+        return;
+      }
+      callback(null, pinned.address, pinned.family === 6 ? 6 : 4);
+    };
+
+    const requestOptions: https.RequestOptions = {
+      protocol: validated.url.protocol,
+      hostname: validated.hostname,
+      port,
+      path: reqPath,
+      method: 'GET',
+      agent: false,
+      lookup: pinnedLookup as unknown as http.RequestOptions['lookup'],
+      headers: {
+        Host: validated.url.host,
+        'User-Agent':
+          'ClearPathReviewBot/1.0 (+https://clearpath.financial/compliance)',
+        Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9',
+        'Accept-Encoding': 'identity',
+      },
+      ...(isHttps
+        ? {
+            servername: validated.hostname,
+            rejectUnauthorized: true,
+          }
+        : {}),
+    };
+
+    // Disable Node's happy-eyeballs multi-family probe so lookup stays single-shot pinned
+    (requestOptions as Record<string, unknown>).autoSelectFamily = false;
+
+    const transport = isHttps ? https : http;
+    const req = transport.request(requestOptions, (res) => {
+      const status = res.statusCode ?? 0;
+      const locationHeader = Array.isArray(res.headers.location)
+        ? res.headers.location[0]
+        : res.headers.location ?? null;
+      const contentTypeHeader = Array.isArray(res.headers['content-type'])
+        ? res.headers['content-type'][0]
+        : res.headers['content-type'] ?? null;
+
+      // Short-circuit 3xx redirects before buffering body
+      if (status >= 300 && status < 400) {
+        res.destroy();
+        succeed({
+          status,
+          location: locationHeader,
+          contentType: contentTypeHeader,
+          body: Buffer.alloc(0),
+        });
+        return;
+      }
+
+      if (status < 200 || status >= 300) {
+        res.destroy();
+        fail(
+          new SsrfError(
+            'UPSTREAM_ERROR',
+            `Upstream server returned HTTP ${status} for "${validated.url.toString()}".`,
+          ),
+        );
+        return;
+      }
+
+      const mimeType = extractMimeType(contentTypeHeader);
+      if (
+        !(ALLOWED_FETCH_CONTENT_TYPES as readonly string[]).includes(mimeType)
+      ) {
+        res.destroy();
+        fail(
+          new SsrfError(
+            'UNSUPPORTED_CONTENT_TYPE',
+            `Unsupported Content-Type "${mimeType || 'missing'}". Allowed: ${ALLOWED_FETCH_CONTENT_TYPES.join(', ')}.`,
+          ),
+        );
+        return;
+      }
+
+      const contentLengthRaw = Array.isArray(res.headers['content-length'])
+        ? res.headers['content-length'][0]
+        : res.headers['content-length'];
+      if (contentLengthRaw) {
+        const declared = Number.parseInt(contentLengthRaw, 10);
+        if (Number.isFinite(declared) && declared > options.maxBytes) {
+          res.destroy();
+          fail(
+            new SsrfError(
+              'RESPONSE_TOO_LARGE',
+              `Upstream Content-Length (${declared} bytes) exceeds hard ${options.maxBytes}-byte limit.`,
+            ),
+          );
+          return;
+        }
+      }
+
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+
+      res.on('data', (chunk: Buffer | string) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.byteLength;
+        if (totalBytes > options.maxBytes) {
+          res.destroy();
+          fail(
+            new SsrfError(
+              'RESPONSE_TOO_LARGE',
+              `Streamed response exceeded hard ${options.maxBytes}-byte limit.`,
+            ),
+          );
+          return;
+        }
+        chunks.push(buf);
+      });
+
+      res.on('end', () => {
+        succeed({
+          status,
+          location: locationHeader,
+          contentType: contentTypeHeader,
+          body: Buffer.concat(chunks),
+        });
+      });
+
+      res.on('error', (err) => {
+        fail(
+          new SsrfError(
+            'UPSTREAM_ERROR',
+            `Response stream failed for "${validated.url.toString()}": ${err.message}`,
+          ),
+        );
+      });
+    });
+
+    const timer = setTimeout(() => {
+      req.destroy();
+      fail(
+        new SsrfError(
+          'TIMEOUT',
+          `External fetch timed out after ${options.timeoutMs}ms for "${validated.url.toString()}".`,
+        ),
+      );
+    }, options.timeoutMs);
+
+    req.on('error', (err) => {
+      fail(
+        new SsrfError(
+          'UPSTREAM_ERROR',
+          `Network fetch failed for "${validated.url.toString()}": ${err.message}`,
+        ),
+      );
+    });
+
+    req.end();
+  });
+}
+
 /**
  * Fetches an external web page safely with per-hop SSRF validation (max 3
- * redirects), 8s AbortSignal timeout, strict HTML/text Content-Type check,
- * and a hard 512 KB streaming cap.
+ * redirects), IP-pinned socket transport (eliminating DNS-rebinding TOCTOU),
+ * 8s timeout, strict HTML/text Content-Type check, and a hard 512 KB cap.
  */
 export async function safeFetchUrl(
   rawUrl: string,
@@ -569,7 +804,7 @@ export async function safeFetchUrl(
   const maxRedirects = options?.maxRedirects ?? SSRF_MAX_REDIRECTS;
   const timeoutMs = options?.timeoutMs ?? SSRF_FETCH_TIMEOUT_MS;
   const maxBytes = options?.maxBytes ?? SSRF_MAX_BODY_BYTES;
-  const fetchFn = options?.fetchImpl ?? fetch;
+  const customFetchFn = options?.fetchImpl;
 
   let currentUrl = rawUrl;
 
@@ -578,14 +813,58 @@ export async function safeFetchUrl(
       lookup: options?.lookup,
     });
 
+    // Production default: IP-pinned node:http/https transport (zero 2nd DNS lookup)
+    if (!customFetchFn) {
+      const outcome = await pinnedHttpGet(validated, { timeoutMs, maxBytes });
+
+      if (outcome.status >= 300 && outcome.status < 400) {
+        if (!outcome.location) {
+          throw new SsrfError(
+            'INVALID_REDIRECT',
+            `Received HTTP ${outcome.status} without a Location header.`,
+          );
+        }
+        if (hop >= maxRedirects) {
+          throw new SsrfError(
+            'TOO_MANY_REDIRECTS',
+            `Exceeded maximum redirect hops (${maxRedirects}).`,
+          );
+        }
+        try {
+          currentUrl = new URL(outcome.location, validated.url).toString();
+        } catch {
+          throw new SsrfError(
+            'INVALID_REDIRECT',
+            `Malformed redirect Location header: "${outcome.location}".`,
+          );
+        }
+        continue;
+      }
+
+      const mimeType = extractMimeType(outcome.contentType);
+      const body = outcome.body.toString('utf8');
+      const contentSha256 = sha256Hex(outcome.body);
+
+      return {
+        finalUrl: validated.url.toString(),
+        contentType: mimeType,
+        body,
+        contentSha256,
+        bytesRead: outcome.body.byteLength,
+        status: outcome.status,
+      };
+    }
+
+    // Injectable fetchImpl path preserved for unit tests
     let res: Response;
     try {
-      res = await fetchFn(validated.url.toString(), {
+      res = await customFetchFn(validated.url.toString(), {
         method: 'GET',
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
         headers: {
-          'User-Agent': 'ClearPathReviewBot/1.0 (+https://clearpath.financial/compliance)',
+          'User-Agent':
+            'ClearPathReviewBot/1.0 (+https://clearpath.financial/compliance)',
           Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9',
         },
       });

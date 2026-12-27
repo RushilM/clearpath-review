@@ -15,7 +15,10 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { AssetStatus } from '@/lib/domain/enums';
-import { validateAssetTransition } from '@/lib/domain/state-machine';
+import {
+  isNonWaivableRule,
+  validateAssetTransition,
+} from '@/lib/domain/state-machine';
 import type {
   AssetDetailDTO,
   AssetVersionDTO,
@@ -45,6 +48,8 @@ import { useWorkspace } from '@/components/shell';
 
 export type ComplianceViewTab = 'review' | 'changes' | 'preview';
 export type LegalViewTab = 'brief' | 'changes' | 'preview' | 'activity';
+
+const MIN_REJECT_REASON_CHARS = 15;
 
 interface WorkbenchHeaderProps {
   detail: AssetDetailDTO;
@@ -78,6 +83,7 @@ interface PendingDecision {
   confirmLabel: string;
   confirmVariant: 'primary' | 'danger';
   placeholder: string;
+  minNoteLength?: number;
 }
 
 export function WorkbenchHeader({
@@ -117,6 +123,10 @@ export function WorkbenchHeader({
   const isViewingCurrentVersion =
     selectedVersion.id === asset.currentVersionId;
   const hasCloaking = Boolean(selectedVersion.securityTelemetry?.hasCloaking);
+  const hasNonWaivableOpen = React.useMemo(
+    () => openFindings.some((f) => isNonWaivableRule(f.ruleId)),
+    [openFindings],
+  );
 
   const approveCheck = validateAssetTransition({
     fromStatus: asset.status,
@@ -168,8 +178,18 @@ export function WorkbenchHeader({
     setPendingDecision(config);
   };
 
+  const trimmedNoteLen = decisionNote.trim().length;
+  const requiredMinLen = pendingDecision?.minNoteLength ?? 0;
+  const noteRequirementMet = trimmedNoteLen >= requiredMinLen;
+
   const handleConfirmDecision = async () => {
     if (!pendingDecision) return;
+    if (!noteRequirementMet) {
+      toast.warning('Documented reason required', {
+        description: `Enter at least ${requiredMinLen} characters for audit records.`,
+      });
+      return;
+    }
     const ok = await onExecuteTransition(
       pendingDecision.toStatus,
       decisionNote.trim() || undefined,
@@ -243,12 +263,13 @@ export function WorkbenchHeader({
       toStatus: 'REJECTED',
       title: isTakedown ? 'Reject & issue takedown' : 'Reject asset',
       description: isTakedown
-        ? 'Rejects the live placement, records a formal takedown disposition, and logs the decision to the 25-month audit trail.'
-        : 'Formally rejects this submission and records the disposition in the immutable audit trail.',
+        ? 'Rejects the live placement, records a formal takedown disposition, and logs the statutory basis to the 25-month audit trail.'
+        : 'Formally rejects this submission and records the statutory basis in the immutable audit trail.',
       confirmLabel: isTakedown ? 'Reject & Issue Takedown' : 'Reject',
       confirmVariant: 'danger',
       placeholder:
-        'Document the statutory basis for rejection or partner takedown...',
+        'Document the statutory basis for rejection or partner takedown (min 15 characters)...',
+      minNoteLength: MIN_REJECT_REASON_CHARS,
     });
 
   const openEscalateDialog = () =>
@@ -347,42 +368,73 @@ export function WorkbenchHeader({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    router.push(
-                      `/audit/certificate?assetId=${encodeURIComponent(asset.id)}`,
-                    )
-                  }
+                  onClick={() => router.push('/analytics?tab=audit')}
                 >
                   <FileCheck2 className="h-3.5 w-3.5 text-ink-tertiary" />
-                  Audit certificate
+                  Audit Ledger
                 </Button>
               </>
             ) : variant === 'legal' ? (
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={transitioning || !rejectCheck.allowed}
-                  title={
-                    rejectCheck.allowed
-                      ? isTakedownCandidate
-                        ? 'Reject and issue partner takedown'
-                        : 'Reject submission'
-                      : rejectCheck.reason
-                  }
-                  onClick={() => openRejectDialog(isTakedownCandidate)}
-                >
-                  Reject
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={transitioning}
-                  onClick={handleLegalOverrideClick}
-                >
-                  Waive &amp; Approve
-                </Button>
-              </>
+              hasNonWaivableOpen ? (
+                <>
+                  {changesCheck.allowed && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={transitioning}
+                      onClick={openRequestRevisionDialog}
+                    >
+                      Request Revision
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    loading={transitioning}
+                    disabled={!rejectCheck.allowed}
+                    title={
+                      rejectCheck.allowed
+                        ? isTakedownCandidate
+                          ? 'Reject and issue partner takedown (non-waivable hard-stop)'
+                          : 'Reject submission (non-waivable hard-stop)'
+                        : rejectCheck.reason
+                    }
+                    onClick={() => openRejectDialog(isTakedownCandidate)}
+                  >
+                    {isTakedownCandidate ? 'Reject & Issue Takedown' : 'Reject'}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={transitioning || !rejectCheck.allowed}
+                    title={
+                      rejectCheck.allowed
+                        ? isTakedownCandidate
+                          ? 'Reject and issue partner takedown'
+                          : 'Reject submission'
+                        : rejectCheck.reason
+                    }
+                    onClick={() => openRejectDialog(isTakedownCandidate)}
+                  >
+                    Reject
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={transitioning}
+                    onClick={handleLegalOverrideClick}
+                  >
+                    {openFindings.length > 1
+                      ? `Review Override (1 of ${openFindings.length})`
+                      : openFindings.length === 1
+                        ? 'Review Override'
+                        : 'Approve'}
+                  </Button>
+                </>
+              )
             ) : (
               <>
                 <Button
@@ -430,6 +482,7 @@ export function WorkbenchHeader({
                   )}
 
                 {variant === 'legal' &&
+                  !hasNonWaivableOpen &&
                   isViewingCurrentVersion &&
                   asset.status !== 'APPROVED' &&
                   changesCheck.allowed && (
@@ -452,7 +505,7 @@ export function WorkbenchHeader({
                 >
                   <Sparkles className="h-3.5 w-3.5 text-ink-tertiary" />
                   <span>
-                    {runningAiScan ? 'Running re-scan…' : 'Deep AI Re-Scan'}
+                    {runningAiScan ? 'Running AI scan…' : 'Deep AI Re-Scan'}
                   </span>
                 </DropdownMenuItem>
 
@@ -462,14 +515,10 @@ export function WorkbenchHeader({
                 </DropdownMenuItem>
 
                 <DropdownMenuItem
-                  onSelect={() =>
-                    router.push(
-                      `/audit/certificate?assetId=${encodeURIComponent(asset.id)}`,
-                    )
-                  }
+                  onSelect={() => router.push('/analytics?tab=audit')}
                 >
                   <FileCheck2 className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Audit certificate</span>
+                  <span>Audit Ledger</span>
                 </DropdownMenuItem>
 
                 {embedded && (
@@ -612,14 +661,41 @@ export function WorkbenchHeader({
           </DialogHeader>
           <DialogBody className="space-y-3">
             <div>
-              <FieldLabel htmlFor="decision-note">
-                Reviewer note (optional, recorded in audit log)
-              </FieldLabel>
+              <div className="flex items-center justify-between mb-1.5">
+                <FieldLabel
+                  htmlFor="decision-note"
+                  required={requiredMinLen > 0}
+                  className="mb-0"
+                >
+                  {requiredMinLen > 0
+                    ? 'Rejection reason (required)'
+                    : 'Reviewer note (optional, recorded in audit log)'}
+                </FieldLabel>
+                {requiredMinLen > 0 && (
+                  <span
+                    className={cn(
+                      'text-xs tabular-nums',
+                      noteRequirementMet
+                        ? 'text-success-text font-medium'
+                        : trimmedNoteLen > 0
+                          ? 'text-danger-text'
+                          : 'text-ink-tertiary',
+                    )}
+                  >
+                    {trimmedNoteLen} / {requiredMinLen} min chars
+                  </span>
+                )}
+              </div>
               <Textarea
                 id="decision-note"
                 value={decisionNote}
                 onChange={(e) => setDecisionNote(e.target.value)}
                 placeholder={pendingDecision?.placeholder}
+                error={
+                  requiredMinLen > 0 &&
+                  trimmedNoteLen > 0 &&
+                  !noteRequirementMet
+                }
                 rows={3}
               />
             </div>
@@ -636,6 +712,7 @@ export function WorkbenchHeader({
               variant={pendingDecision?.confirmVariant ?? 'primary'}
               size="sm"
               loading={transitioning}
+              disabled={!noteRequirementMet}
               onClick={() => void handleConfirmDecision()}
             >
               {pendingDecision?.confirmLabel ?? 'Confirm'}

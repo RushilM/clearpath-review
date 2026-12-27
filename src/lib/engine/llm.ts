@@ -92,6 +92,28 @@ export function generateSpotlightNonce(): string {
   return crypto.randomBytes(8).toString('hex');
 }
 
+/**
+ * Formats the exact `<UNTRUSTED_COPY_${nonce}>` spotlight envelope preview
+ * used for Stage 3 read-only LLM inspection and SecurityPipelineTrace display.
+ */
+export function formatSpotlightEnvelopePreview(
+  visibleCanonicalText: string,
+  nonce: string,
+  maxChars: number = 600,
+): string {
+  const openTag = `<UNTRUSTED_COPY_${nonce}>`;
+  const closeTag = `</UNTRUSTED_COPY_${nonce}>`;
+  const truncated =
+    visibleCanonicalText.length > maxChars
+      ? `${visibleCanonicalText.slice(0, maxChars).trimEnd()}…`
+      : visibleCanonicalText;
+  const safeBody = truncated.replaceAll(
+    closeTag,
+    `[ESCAPED_DELIMITER_${nonce}]`,
+  );
+  return `${openTag}\n${safeBody}\n${closeTag}`;
+}
+
 export function buildSpotlightedPrompt(params: {
   visibleCanonicalText: string;
   product: Product;

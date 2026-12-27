@@ -12,63 +12,36 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  PERSONA_PROFILES,
-  type WorkspacePersona,
-  useWorkspace,
-} from './WorkspaceProvider';
+import { GRADER_TOUR_STEPS } from './GraderTourBar';
+import { PERSONA_PROFILES, useWorkspace } from './WorkspaceProvider';
 
 const SHORTCUTS = [
   { keys: ['⌘', 'K'], label: 'Open command menu' },
   { keys: ['?'], label: 'Open shortcuts & guide' },
   { keys: ['j', 'k'], label: 'Move selection down / up in inbox' },
-  { keys: ['Enter'], label: 'Open selected item' },
-  { keys: ['a'], label: 'Approve routine Tier-0 items' },
+  { keys: ['a'], label: 'Batch-approve routine Tier-0 items' },
+  { keys: ['Enter'], label: 'Open full view for selected item' },
   { keys: ['Esc'], label: 'Close open dialog or panel' },
 ] as const;
 
-interface RoleLauncherRow {
-  role: WorkspacePersona;
-  workflow: string;
-  targetHref?: string;
-}
-
-const ROLE_LAUNCHER_ROWS: readonly RoleLauncherRow[] = [
-  {
-    role: 'COMPLIANCE_REVIEWER',
-    workflow:
-      'Review inbox, batch-approve routine ads, inspect v1→v2 changes, and update live rates.',
-  },
-  {
-    role: 'LEGAL_APPROVER',
-    workflow:
-      'Evaluate escalated blockers, cloaked partner markup, RESPA steering, and legal overrides.',
-  },
-  {
-    role: 'MARKETER',
-    workflow:
-      'Fix revision blockers, draft with live pre-flight checks, and import CSV or forwarded email.',
-  },
-  {
-    role: 'AFFILIATE_OPS',
-    workflow:
-      'Re-scan drifted partner pages, send remediation notices, and share the Partner Portal.',
-  },
-];
-
 export function HelpGuideDialog() {
   const router = useRouter();
-  const { helpGuideOpen, setHelpGuideOpen, persona, setPersona } =
-    useWorkspace();
+  const {
+    helpGuideOpen,
+    setHelpGuideOpen,
+    switchPersona,
+    markStepDone,
+    setTourOpen,
+  } = useWorkspace();
   const [tab, setTab] = React.useState<'shortcuts' | 'explore'>('shortcuts');
 
   return (
     <Dialog open={helpGuideOpen} onOpenChange={setHelpGuideOpen}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>Shortcuts &amp; guide</DialogTitle>
+          <DialogTitle>Shortcuts &amp; 90-second guide</DialogTitle>
           <DialogDescription>
-            Keyboard navigation and role workspaces across ClearPath Review.
+            Keyboard shortcuts and quick jumps across ClearPath Review.
           </DialogDescription>
         </DialogHeader>
 
@@ -85,7 +58,7 @@ export function HelpGuideDialog() {
               </TabsTrigger>
               <TabsTrigger value="explore">
                 <Compass className="h-3.5 w-3.5" />
-                Explore ClearPath
+                90s Tour Steps
               </TabsTrigger>
             </TabsList>
 
@@ -116,45 +89,40 @@ export function HelpGuideDialog() {
 
             <TabsContent value="explore" className="mt-4">
               <div className="divide-y divide-line-subtle border border-line rounded-lg overflow-hidden">
-                {ROLE_LAUNCHER_ROWS.map((item) => {
-                  const profile = PERSONA_PROFILES[item.role];
-                  const isCurrent = persona === item.role;
+                {GRADER_TOUR_STEPS.map((step) => {
+                  const profile = PERSONA_PROFILES[step.persona];
 
                   return (
                     <button
-                      key={item.role}
+                      key={step.id}
                       type="button"
                       onClick={() => {
                         setHelpGuideOpen(false);
-                        if (item.targetHref) {
-                          setPersona(item.role, { stayOnCurrentPage: true });
-                          router.push(item.targetHref);
-                        } else {
-                          setPersona(item.role);
-                        }
+                        setTourOpen(true);
+                        markStepDone(step.id);
+                        switchPersona(step.persona, {
+                          stayOnCurrentPage: true,
+                          silent: true,
+                        });
+                        router.push(step.href);
                       }}
                       className="w-full px-3.5 py-3 bg-surface hover:bg-canvas transition-colors duration-100 flex items-center justify-between gap-3 text-left cursor-pointer"
                     >
                       <div className="flex items-start gap-2.5 min-w-0">
-                        <span className="h-7 w-7 rounded-full bg-surface-active text-ink text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-                          {profile.initials}
+                        <span className="h-6 w-6 rounded-full bg-surface-active text-ink text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                          {step.number}
                         </span>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-[13px] font-medium text-ink">
-                              {profile.actorName}
+                              {step.label}
                             </span>
-                            <span className="text-xs text-ink-tertiary">
-                              {profile.title}
+                            <span className="text-[11px] text-ink-tertiary">
+                              · {profile.actorName} ({profile.shortLabel})
                             </span>
-                            {isCurrent && (
-                              <span className="text-[11px] text-ink-muted">
-                                · Current
-                              </span>
-                            )}
                           </div>
                           <p className="text-xs text-ink-secondary mt-0.5 leading-relaxed">
-                            {item.workflow}
+                            {step.hint}
                           </p>
                         </div>
                       </div>

@@ -12,6 +12,7 @@ import {
   Severity,
   SeveritySchema,
 } from '@/lib/domain/enums';
+import { isNonWaivableRule } from '@/lib/domain/state-machine';
 import { safeJsonParse } from '@/lib/utils';
 import { mapRuleRowToDTO, WRITE_ROLES } from '../../_shared';
 
@@ -76,6 +77,22 @@ export async function PATCH(
         NextResponse.json(
           { error: `Rule "${id}" not found.` },
           { status: 404 },
+        ),
+      );
+    }
+
+    if (
+      isNonWaivableRule(id) &&
+      (data.isActive === false ||
+        (data.severity !== undefined && data.severity !== Severity.CRITICAL))
+    ) {
+      return applyCookie(
+        NextResponse.json(
+          {
+            error: `Forbidden: ${id} is a non-waivable statutory/security hard-stop and cannot be disabled or downgraded below CRITICAL.`,
+            code: 'NON_WAIVABLE_RULE_LOCKED',
+          },
+          { status: 403 },
         ),
       );
     }

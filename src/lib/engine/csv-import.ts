@@ -1,6 +1,11 @@
 import Papa from 'papaparse';
 import { Channel, ContentFormat, Product } from '@/lib/domain/enums';
-import type { AssetMetadata, ChannelFields } from '@/lib/domain/types';
+import {
+  MAX_CSV_CHARS,
+  MAX_CSV_ROWS,
+  type AssetMetadata,
+  type ChannelFields,
+} from '@/lib/domain/types';
 
 // ============================================================================
 // ClearPath Review — Legacy Excel / CSV Tracker Importer & Normalizer
@@ -230,11 +235,33 @@ export function parseLegacyTrackerCsv(csvText: string): ParsedCsvImportResult {
     };
   }
 
+  if (trimmed.length > MAX_CSV_CHARS) {
+    return {
+      rows: [],
+      totalRows: 0,
+      warningCount: 0,
+      errors: [
+        `CSV content exceeds the maximum allowed size of ${MAX_CSV_CHARS.toLocaleString('en-US')} characters.`,
+      ],
+    };
+  }
+
   const parsed = Papa.parse<Record<string, string>>(trimmed, {
     header: true,
     skipEmptyLines: 'greedy',
     transformHeader: (header) => header.trim(),
   });
+
+  if (parsed.data.length > MAX_CSV_ROWS) {
+    return {
+      rows: [],
+      totalRows: parsed.data.length,
+      warningCount: 0,
+      errors: [
+        `CSV import is capped at ${MAX_CSV_ROWS} rows per batch (received ${parsed.data.length} rows). Split the tracker into smaller batches and retry.`,
+      ],
+    };
+  }
 
   const errors: string[] = [];
   for (const err of parsed.errors) {

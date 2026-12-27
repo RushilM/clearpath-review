@@ -1,5 +1,5 @@
-import { LegalEscalationsClient } from '@/components/queue/LegalEscalationsClient';
+import { redirect } from 'next/navigation';
 
-export default function LegalEscalationsPage() {
-  return <LegalEscalationsClient />;
+export default function EscalationsRedirectPage() {
+  redirect('/queue?view=legal');
 }

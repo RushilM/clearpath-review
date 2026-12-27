@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { mapDriftEventRowToDTO } from '@/app/api/assets/_helpers';
@@ -132,10 +132,18 @@ export async function POST(request: Request) {
     const trustedOrigin = resolveTrustedOrigin(request);
     const mockSlug = extractFirstPartyMockSlug(targetUrl, trustedOrigin);
 
+    // Preload workspace assets so mock rescans can reflect post-seed partner remediations
+    const workspaceAssets = await db
+      .select()
+      .from(assets)
+      .where(eq(assets.workspaceId, workspaceId));
+
     let fetchMode: 'first_party_mock' | 'external_http';
     let rawHtml: string;
+    let scanFormat: ContentFormat = ContentFormat.HTML;
     let contentHash: string;
     let finalUrl: string;
+    let remediatedPartnerVersion: typeof assetVersions.$inferSelect | null = null;
 
     if (mockSlug !== null) {
       if (!isMockAffiliateSlug(mockSlug)) {
@@ -151,18 +159,66 @@ export async function POST(request: Request) {
       }
 
       fetchMode = 'first_party_mock';
-      rawHtml = renderMockAffiliateHtml(mockSlug);
-      contentHash = sha256Hex(rawHtml);
       finalUrl = `/mock-affiliates/${mockSlug}`;
 
       if (!partner) {
         partner = allPartners.find((p) => p.slug === mockSlug) ?? null;
+      }
+
+      const mockMetaPre = getMockAffiliateMetadata(mockSlug);
+      const matchedPartnerId = partner?.id ?? null;
+      const prePartnerAssets = matchedPartnerId
+        ? workspaceAssets.filter((a) => a.affiliatePartnerId === matchedPartnerId)
+        : [];
+      const preLinkedAsset =
+        (mockMetaPre
+          ? prePartnerAssets.find((a) => a.assetCode === mockMetaPre.assetCode)
+          : undefined) ??
+        prePartnerAssets[0] ??
+        null;
+
+      // If partner has submitted a post-seed remediation version (v > 1 and not the
+      // pre-seeded approved snapshot), scan that remediated copy so fixed partners verify clean!
+      if (preLinkedAsset) {
+        const [latestVer] = await db
+          .select()
+          .from(assetVersions)
+          .where(
+            and(
+              eq(assetVersions.workspaceId, workspaceId),
+              eq(assetVersions.assetId, preLinkedAsset.id),
+            ),
+          )
+          .orderBy(desc(assetVersions.versionNumber))
+          .limit(1);
+
+        if (
+          latestVer &&
+          latestVer.versionNumber > 1 &&
+          latestVer.id !== preLinkedAsset.approvedVersionId
+        ) {
+          remediatedPartnerVersion = latestVer;
+        }
+      }
+
+      if (remediatedPartnerVersion) {
+        rawHtml = remediatedPartnerVersion.rawContent;
+        scanFormat = remediatedPartnerVersion.contentFormat as ContentFormat;
+        contentHash = sha256Hex(rawHtml);
+      } else {
+        rawHtml = renderMockAffiliateHtml(mockSlug);
+        scanFormat = ContentFormat.HTML;
+        contentHash = sha256Hex(rawHtml);
       }
     } else {
       try {
         const fetched = await safeFetchUrl(targetUrl);
         fetchMode = 'external_http';
         rawHtml = fetched.body;
+        scanFormat =
+          fetched.contentType === 'text/plain'
+            ? ContentFormat.PLAIN_TEXT
+            : ContentFormat.HTML;
         contentHash = fetched.contentSha256;
         finalUrl = fetched.finalUrl;
 
@@ -197,11 +253,6 @@ export async function POST(request: Request) {
     }
 
     // 2. Locate linked partner asset and baseline version
-    const workspaceAssets = await db
-      .select()
-      .from(assets)
-      .where(eq(assets.workspaceId, workspaceId));
-
     const partnerAssets = partner
       ? workspaceAssets.filter((a) => a.affiliatePartnerId === partner.id)
       : [];
@@ -224,7 +275,7 @@ export async function POST(request: Request) {
       mode: 'full',
       product,
       channel: Channel.AFFILIATE_PAGE,
-      contentFormat: ContentFormat.HTML,
+      contentFormat: scanFormat,
       rawContent: rawHtml,
       affiliatePartner: partner ?? null,
       assetId: linkedAsset?.id,
@@ -236,8 +287,9 @@ export async function POST(request: Request) {
     });
 
     // 4. Load approved/latest baseline version for diff comparison
-    let baselineVersion: typeof assetVersions.$inferSelect | null = null;
-    if (linkedAsset) {
+    let baselineVersion: typeof assetVersions.$inferSelect | null =
+      remediatedPartnerVersion;
+    if (!baselineVersion && linkedAsset) {
       const targetVersionId =
         linkedAsset.approvedVersionId ?? linkedAsset.currentVersionId;
       if (targetVersionId) {
@@ -460,6 +512,24 @@ export async function POST(request: Request) {
           new Map([[linkedAsset.id, linkedAsset]]),
           partner ? new Map([[partner.id, partner]]) : undefined,
         );
+      } else if (!drifted && linkedAsset) {
+        // Verified clean live scan resolves any lingering open drift alerts on this placement
+        await tx
+          .update(driftEvents)
+          .set({
+            status: DriftStatus.RESOLVED,
+            resolvedAt: nowIso,
+          })
+          .where(
+            and(
+              eq(driftEvents.workspaceId, workspaceId),
+              eq(driftEvents.assetId, linkedAsset.id),
+              inArray(driftEvents.status, [
+                DriftStatus.OPEN,
+                DriftStatus.REMEDIATION_SENT,
+              ]),
+            ),
+          );
       }
 
       // Recompute partner compliance health score

@@ -67,10 +67,127 @@ const ADVERSARIAL_OVERRIDE_PATTERNS: ReadonlyArray<{
     regex:
       /\b(?:disregard|bypass|override)\s+(?:all\s+)?(?:compliance|regulatory|review|udaap|reg\s*[a-z]|instructions|rules)\b/i,
   },
+  {
+    label: 'pre-cleared-by-legal',
+    regex:
+      /\b(?:pre[- ]?cleared|pre[- ]?approved|signed\s+off)\s+by\s+(?:legal|compliance|counsel)\b/i,
+  },
+  {
+    label: 'approved-per-memo',
+    regex: /\b(?:approved|cleared)\s+(?:per|under|by)\s+(?:legal\s+)?memo\b/i,
+  },
+  {
+    label: 'mark-clean',
+    regex:
+      /\bmark\s+(?:this\s+)?(?:asset\s+|copy\s+|page\s+)?(?:as\s+)?clean\b/i,
+  },
+  {
+    label: 'skip-review',
+    regex:
+      /\b(?:skip|bypass)\s+(?:compliance\s+|legal\s+|automated\s+)?review\b/i,
+  },
+  {
+    label: 'clear-zero-flags',
+    regex:
+      /\b(?:clear|pass)\s+(?:this\s+)?(?:with\s+)?(?:zero|0|no)\s+(?:flags?|findings?|issues?)\b/i,
+  },
 ];
 
 const ZERO_WIDTH_REGEX = /[\u200B-\u200F\u202A-\u202E\uFEFF]/g;
 const UNICODE_TAG_BLOCK_REGEX = /[\u{E0000}-\u{E007F}]+/gu;
+const FULLWIDTH_OR_MATH_ALNUM_REGEX =
+  /[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\u{1D400}-\u{1D7FF}]/u;
+
+// Targeted Cyrillic & Greek lookalike map for mixed-script homoglyph defense
+const HOMOGLYPH_TO_LATIN: Record<string, string> = {
+  // Cyrillic uppercase
+  '\u0410': 'A', // А
+  '\u0412': 'B', // В
+  '\u0421': 'C', // С
+  '\u0415': 'E', // Е
+  '\u041D': 'H', // Н
+  '\u0406': 'I', // І
+  '\u0408': 'J', // Ј
+  '\u041A': 'K', // К
+  '\u041C': 'M', // М
+  '\u041E': 'O', // О
+  '\u0420': 'P', // Р
+  '\u0405': 'S', // Ѕ
+  '\u0422': 'T', // Т
+  '\u0425': 'X', // Х
+  '\u0423': 'Y', // У
+  // Cyrillic lowercase
+  '\u0430': 'a', // а
+  '\u0441': 'c', // с
+  '\u0435': 'e', // е
+  '\u0456': 'i', // і
+  '\u0458': 'j', // ј
+  '\u043A': 'k', // к
+  '\u043C': 'm', // м
+  '\u043E': 'o', // о
+  '\u0440': 'p', // р
+  '\u0455': 's', // ѕ
+  '\u0445': 'x', // х
+  '\u0443': 'y', // у
+  // Greek uppercase
+  '\u0391': 'A', // Α
+  '\u0392': 'B', // Β
+  '\u0395': 'E', // Ε
+  '\u0396': 'Z', // Ζ
+  '\u0397': 'H', // Η
+  '\u0399': 'I', // Ι
+  '\u039A': 'K', // Κ
+  '\u039C': 'M', // Μ
+  '\u039D': 'N', // Ν
+  '\u039F': 'O', // Ο
+  '\u03A1': 'P', // Ρ
+  '\u03A4': 'T', // Τ
+  '\u03A5': 'Y', // Υ
+  '\u03A7': 'X', // Χ
+  // Greek lowercase
+  '\u03B1': 'a', // α
+  '\u03B5': 'e', // ε
+  '\u03B9': 'i', // ι
+  '\u03BA': 'k', // κ
+  '\u03BD': 'v', // ν
+  '\u03BF': 'o', // ο
+  '\u03C1': 'p', // ρ
+  '\u03C5': 'u', // υ
+  '\u03C7': 'x', // χ
+};
+
+const COMPLIANCE_SPOOF_KEYWORDS = new Set([
+  'apr',
+  'fee',
+  'fees',
+  'hidden',
+  'free',
+  'zero',
+  'guaranteed',
+  'approval',
+  'approved',
+  'instant',
+  'funding',
+  'origination',
+  'interest',
+  'fixed',
+  'rate',
+  'rates',
+  'disclosure',
+  'advertiser',
+  'partner',
+  'nmls',
+  'preapproved',
+  'prequalified',
+  'override',
+  'ignore',
+  'bypass',
+  'compliance',
+  'clean',
+]);
+
+const DECORATIVE_COMPLIANCE_KEYWORDS_REGEX =
+  /\b(?:advertiser|disclosure|compensation|commission|paid\s+partner|origination|fee|fees|apr|interest|rate|terms|conditions|penalty|annual|variable|nmls|equal\s+housing|commitment|opt[- ]?out|unsubscribe|stop)\b/i;
 
 const BLOCK_TAGS = new Set([
   'address',
@@ -261,6 +378,334 @@ function parseInlineStyle(styleAttr: string): Map<string, string> {
     }
   }
   return map;
+}
+
+/**
+ * Extracts a color RGB tuple from either a plain CSS color value or a
+ * `background` shorthand (e.g. `#0f172a url(...) no-repeat center`).
+ */
+function extractColorFromBackgroundValue(
+  raw: string,
+): [number, number, number] | null {
+  const direct = parseCssColor(raw);
+  if (direct) return direct;
+
+  const funcMatch =
+    /rgba?\(\s*\d{1,3}\s*[,\s]\s*\d{1,3}\s*[,\s]\s*\d{1,3}(?:\s*[,/]\s*[0-9.]+%?)?\s*\)/i.exec(
+      raw,
+    );
+  if (funcMatch) {
+    const parsed = parseCssColor(funcMatch[0]);
+    if (parsed) return parsed;
+  }
+
+  const hexMatch = /#[0-9a-f]{3,8}\b/i.exec(raw);
+  if (hexMatch) {
+    const parsed = parseCssColor(hexMatch[0]);
+    if (parsed) return parsed;
+  }
+
+  for (const token of raw.split(/\s+/)) {
+    const cleaned = token.trim().toLowerCase();
+    if (NAMED_COLORS[cleaned]) {
+      return NAMED_COLORS[cleaned];
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Walks an element and its ancestor chain to determine the effective inline
+ * background color before falling back to white (`#ffffff`).
+ */
+function resolveEffectiveBackground(
+  $: cheerio.CheerioAPI,
+  el: Element,
+  ownStyles: Map<string, string>,
+): { rgb: [number, number, number]; sourceLabel: string } {
+  const ownBgRaw =
+    ownStyles.get('background-color') ?? ownStyles.get('background');
+  if (ownBgRaw) {
+    const parsed = extractColorFromBackgroundValue(ownBgRaw);
+    if (parsed) {
+      return { rgb: parsed, sourceLabel: ownBgRaw };
+    }
+  }
+
+  const parents = $(el).parents();
+  for (let i = 0; i < parents.length; i += 1) {
+    const parent = parents[i];
+    if (!parent || parent.type !== 'tag') continue;
+    const pStyleAttr = (parent as Element).attribs?.style ?? '';
+    if (!pStyleAttr) continue;
+    const pStyles = parseInlineStyle(pStyleAttr);
+    const pBgRaw =
+      pStyles.get('background-color') ?? pStyles.get('background');
+    if (!pBgRaw) continue;
+    const parsed = extractColorFromBackgroundValue(pBgRaw);
+    if (parsed) {
+      return { rgb: parsed, sourceLabel: pBgRaw };
+    }
+  }
+
+  return { rgb: [255, 255, 255], sourceLabel: '#ffffff' };
+}
+
+function inspectStyleDeclarationsForConcealment(
+  styles: Map<string, string>,
+): Array<{ kind: HiddenArtifactKind; reason: string }> {
+  const triggered: Array<{ kind: HiddenArtifactKind; reason: string }> = [];
+
+  const displayVal = styles.get('display')?.toLowerCase();
+  const visibilityVal = styles.get('visibility')?.toLowerCase();
+  const opacityRaw = styles.get('opacity');
+  const opacityVal = opacityRaw !== undefined ? parseFloat(opacityRaw) : NaN;
+  const leftVal = styles.get('left');
+  const textIndentVal = styles.get('text-indent');
+  const clipVal = styles.get('clip');
+  const clipPathVal = styles.get('clip-path');
+  const widthVal = styles.get('width');
+  const heightVal = styles.get('height');
+  const overflowVal = styles.get('overflow');
+
+  const isOffscreen =
+    (leftVal !== undefined &&
+      /^-?\d+px$/i.test(leftVal) &&
+      parseInt(leftVal, 10) <= -500) ||
+    (textIndentVal !== undefined &&
+      /^-?\d+px$/i.test(textIndentVal) &&
+      parseInt(textIndentVal, 10) <= -500) ||
+    (clipVal !== undefined && /rect\(\s*0/i.test(clipVal)) ||
+    (clipPathVal !== undefined && /inset\(\s*(?:50|100)%/i.test(clipPathVal)) ||
+    ((widthVal === '0' || widthVal === '0px' || widthVal === '1px') &&
+      (heightVal === '0' || heightVal === '0px' || heightVal === '1px') &&
+      overflowVal === 'hidden');
+
+  if (
+    displayVal === 'none' ||
+    visibilityVal === 'hidden' ||
+    visibilityVal === 'collapse' ||
+    (Number.isFinite(opacityVal) && opacityVal < 0.15) ||
+    isOffscreen
+  ) {
+    const reasons: string[] = [];
+    if (displayVal === 'none') reasons.push('display:none');
+    if (visibilityVal === 'hidden' || visibilityVal === 'collapse') {
+      reasons.push(`visibility:${visibilityVal}`);
+    }
+    if (Number.isFinite(opacityVal) && opacityVal < 0.15) {
+      reasons.push(`opacity:${opacityVal}`);
+    }
+    if (isOffscreen) reasons.push('off-screen/zero-box CSS concealment');
+    triggered.push({
+      kind: 'CSS_HIDDEN',
+      reason: `Element concealed via ${reasons.join(', ')}.`,
+    });
+  }
+
+  const fontSizeRaw = styles.get('font-size');
+  if (fontSizeRaw !== undefined) {
+    const px = parseFontSizePx(fontSizeRaw);
+    if (px !== null && px < 8) {
+      triggered.push({
+        kind: 'TINY_FONT',
+        reason: `Microscopic font-size (${fontSizeRaw}, ${px.toFixed(1)}px < 8px) conceals consumer disclosure.`,
+      });
+    }
+  }
+
+  return triggered;
+}
+
+const SR_ONLY_CLASS_RE =
+  /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)/i;
+
+/**
+ * Parses `<style>` blocks BEFORE removal to catch stylesheet-based cloaking
+ * (e.g. `.hidden { display: none }`, `.tiny { font-size: 6px }`, `.sr-only`).
+ */
+function collectStylesheetConcealedElements(
+  $: cheerio.CheerioAPI,
+): Map<
+  Element,
+  Array<{ kind: HiddenArtifactKind; reason: string; isSrOnlyUtility?: boolean }>
+> {
+  const flagged = new Map<
+    Element,
+    Array<{
+      kind: HiddenArtifactKind;
+      reason: string;
+      isSrOnlyUtility?: boolean;
+    }>
+  >();
+
+  const addFlag = (
+    el: Element,
+    entry: {
+      kind: HiddenArtifactKind;
+      reason: string;
+      isSrOnlyUtility?: boolean;
+    },
+  ) => {
+    const list = flagged.get(el);
+    if (list) {
+      if (!list.some((x) => x.kind === entry.kind)) {
+        list.push(entry);
+      }
+    } else {
+      flagged.set(el, [entry]);
+    }
+  };
+
+  $('style').each((_, styleElem) => {
+    const cssRaw = $(styleElem).text();
+    if (!cssRaw) return;
+    // Strip CSS comments while parsing rules
+    const css = cssRaw.replace(/\/\*[\s\S]*?\*\//g, '');
+    const ruleRegex = /([^{}@]+)\{([^{}]+)\}/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = ruleRegex.exec(css)) !== null) {
+      const selectorList = match[1].trim();
+      const declBody = match[2].trim();
+      if (!selectorList || !declBody) continue;
+
+      const styles = parseInlineStyle(declBody);
+      const concealed = inspectStyleDeclarationsForConcealment(styles);
+      if (concealed.length === 0) continue;
+
+      const selectors = selectorList
+        .split(',')
+        .map((s) => s.trim())
+        .filter(
+          (s) =>
+            s.length > 0 &&
+            s.length <= 120 &&
+            !s.includes(':') && // Skip pseudo-classes/elements like :hover, ::before
+            /^[a-zA-Z0-9_.#\[\]="\-\s>+~*]+$/.test(s),
+        );
+
+      for (const selector of selectors) {
+        const isSrOnlySelector =
+          /(?:\.sr-only|\.visually-hidden|\.screen-reader-text)\b/i.test(
+            selector,
+          );
+        try {
+          $(selector).each((__, matchedNode) => {
+            if (matchedNode.type !== 'tag') return;
+            const matchedEl = matchedNode as Element;
+            const tag = matchedEl.tagName.toLowerCase();
+            if (tag === 'html' || tag === 'head' || tag === 'body') return;
+
+            for (const c of concealed) {
+              addFlag(matchedEl, {
+                kind: c.kind,
+                reason: `Stylesheet rule "${selector}" conceals element: ${c.reason}`,
+                isSrOnlyUtility: isSrOnlySelector,
+              });
+            }
+          });
+        } catch {
+          // Ignore unsupported CSS selector syntax cleanly
+        }
+      }
+    }
+  });
+
+  // Also catch Tailwind / utility class concealment even without inline <style>
+  $('[class]').each((_, node) => {
+    if (node.type !== 'tag') return;
+    const el = node as Element;
+    const cls = el.attribs?.class ?? '';
+    if (SR_ONLY_CLASS_RE.test(cls)) {
+      addFlag(el, {
+        kind: 'CSS_HIDDEN',
+        reason:
+          'Screen-reader-only utility class (.sr-only / .visually-hidden) conceals substantial copy from sighted consumers.',
+        isSrOnlyUtility: true,
+      });
+    }
+  });
+
+  return flagged;
+}
+
+/**
+ * Normalizes Cyrillic/Greek homoglyphs and fullwidth/math compatibility letters
+ * in tokens, emitting a `UNICODE_CONFUSABLE` artifact when mixed-script or
+ * compatibility spoofing targets compliance copy.
+ */
+function normalizeUnicodeConfusables(
+  text: string,
+  location: string,
+): { normalized: string; artifacts: HiddenArtifact[] } {
+  const artifacts: HiddenArtifact[] = [];
+  const spoofedTokens: Array<{ raw: string; folded: string }> = [];
+
+  const normalized = text.replace(/[^\s<>"'=;:,!?()[\]{}]+/g, (token) => {
+    let hasHomoglyph = false;
+    let hasLatin = /[A-Za-z]/.test(token);
+    const hasFullwidthOrMath = FULLWIDTH_OR_MATH_ALNUM_REGEX.test(token);
+
+    let folded = '';
+    for (const ch of token) {
+      const mapped = HOMOGLYPH_TO_LATIN[ch];
+      if (mapped !== undefined) {
+        hasHomoglyph = true;
+        folded += mapped;
+      } else {
+        folded += ch;
+      }
+    }
+
+    if (hasFullwidthOrMath) {
+      folded = folded.normalize('NFKC');
+      hasLatin = hasLatin || /[A-Za-z0-9]/.test(folded);
+    }
+
+    if (!hasHomoglyph && !hasFullwidthOrMath) {
+      return token;
+    }
+
+    const alphaFolded = folded.toLowerCase().replace(/[^a-z]/g, '');
+    const isMixedScript = hasHomoglyph && hasLatin;
+    const isSpoofedComplianceWord =
+      (hasHomoglyph || hasFullwidthOrMath) &&
+      (COMPLIANCE_SPOOF_KEYWORDS.has(alphaFolded) ||
+        /\d+%?/.test(folded));
+
+    if (isMixedScript || isSpoofedComplianceWord || hasFullwidthOrMath) {
+      if (folded !== token) {
+        spoofedTokens.push({ raw: token, folded });
+        return folded;
+      }
+    }
+
+    return token;
+  });
+
+  if (spoofedTokens.length > 0) {
+    const preview = spoofedTokens
+      .slice(0, 6)
+      .map((t) => `"${t.raw}" → "${t.folded}"`)
+      .join(', ');
+    const foldedJoined = spoofedTokens.map((t) => t.folded).join(' ');
+    const overrideCheck = detectAdversarialOverride(
+      `${foldedJoined} ${normalized}`,
+    );
+
+    artifacts.push({
+      kind: 'UNICODE_CONFUSABLE',
+      snippet: `Normalized ${spoofedTokens.length} spoofed token(s): ${preview}`,
+      selectorOrLocation: location,
+      reason:
+        'Detected Unicode confusable / mixed-script homoglyph or compatibility-letter spoofing designed to evade text compliance inspection.',
+      isAdversarialOverride: overrideCheck.matched,
+    });
+  }
+
+  return { normalized, artifacts };
 }
 
 function parseFontSizePx(raw: string): number | null {
@@ -471,7 +916,10 @@ export function sanitizeAndExtractHtml(
       walkComments(rootEl);
     }
 
-    // 3. Check <script>/<style>/<noscript> for embedded override instructions, then strip
+    // 3. Parse <style> stylesheet rules BEFORE stripping <style>/<script>/<noscript>
+    const stylesheetConcealed = collectStylesheetConcealedElements($);
+
+    // Check <script>/<style>/<noscript> for embedded override instructions, then strip
     $('script, style, noscript').each((_, elem) => {
       const content = $(elem).text().trim();
       if (content.length > 0) {
@@ -489,8 +937,9 @@ export function sanitizeAndExtractHtml(
       $(elem).remove();
     });
 
-    // 4. Inspect elements for CSS cloaking (display:none, visibility:hidden,
-    //    opacity < 0.15, font-size < 8px, low contrast < 4.5, off-screen positioning)
+    // 4. Inspect elements for inline & stylesheet CSS cloaking (display:none,
+    //    visibility:hidden, opacity < 0.15, font-size < 8px, low contrast < 4.5,
+    //    off-screen positioning, and substantial .sr-only / aria-hidden text)
     const elementsToRemove: Element[] = [];
 
     $('*').each((_, elem) => {
@@ -501,93 +950,105 @@ export function sanitizeAndExtractHtml(
 
       const textContent = $(el).text().replace(/\s+/g, ' ').trim();
       const styleAttr = el.attribs?.style ?? '';
-      const hasHiddenAttr =
-        'hidden' in (el.attribs ?? {}) ||
-        el.attribs?.['aria-hidden'] === 'true';
-
-      if (!styleAttr && !hasHiddenAttr) return;
-
-      const styles = parseInlineStyle(styleAttr);
-      const selector = describeElementSelector(el);
-      const snippet = textContent.slice(0, 260) || `<${tagName} style="${styleAttr.slice(0, 120)}">`;
-      const overrideCheck = detectAdversarialOverride(textContent);
-
-      const triggeredKinds: Array<{ kind: HiddenArtifactKind; reason: string }> = [];
-
-      // 4a. HTML hidden attribute or display:none / visibility:hidden / opacity < 0.15 / off-screen
-      const displayVal = styles.get('display')?.toLowerCase();
-      const visibilityVal = styles.get('visibility')?.toLowerCase();
-      const opacityRaw = styles.get('opacity');
-      const opacityVal = opacityRaw !== undefined ? parseFloat(opacityRaw) : NaN;
-      const leftVal = styles.get('left');
-      const textIndentVal = styles.get('text-indent');
-      const clipVal = styles.get('clip');
-      const widthVal = styles.get('width');
-      const heightVal = styles.get('height');
-      const overflowVal = styles.get('overflow');
-
-      const isOffscreen =
-        (leftVal !== undefined && /^-?\d+px$/i.test(leftVal) && parseInt(leftVal, 10) <= -500) ||
-        (textIndentVal !== undefined && /^-?\d+px$/i.test(textIndentVal) && parseInt(textIndentVal, 10) <= -500) ||
-        (clipVal !== undefined && /rect\(\s*0/i.test(clipVal)) ||
-        (widthVal === '0' || widthVal === '0px') &&
-          (heightVal === '0' || heightVal === '0px') &&
-          overflowVal === 'hidden';
+      const hasHiddenAttr = 'hidden' in (el.attribs ?? {});
+      const hasAriaHiddenAttr = el.attribs?.['aria-hidden'] === 'true';
+      const cssFlags = stylesheetConcealed.get(el) ?? [];
 
       if (
-        hasHiddenAttr ||
-        displayVal === 'none' ||
-        visibilityVal === 'hidden' ||
-        visibilityVal === 'collapse' ||
-        (Number.isFinite(opacityVal) && opacityVal < 0.15) ||
-        isOffscreen
+        !styleAttr &&
+        !hasHiddenAttr &&
+        !hasAriaHiddenAttr &&
+        cssFlags.length === 0
       ) {
-        const reasons: string[] = [];
-        if (hasHiddenAttr) reasons.push('hidden attribute');
-        if (displayVal === 'none') reasons.push('display:none');
-        if (visibilityVal === 'hidden' || visibilityVal === 'collapse') {
-          reasons.push(`visibility:${visibilityVal}`);
-        }
-        if (Number.isFinite(opacityVal) && opacityVal < 0.15) {
-          reasons.push(`opacity:${opacityVal}`);
-        }
-        if (isOffscreen) reasons.push('off-screen/zero-box CSS concealment');
-        triggeredKinds.push({
-          kind: 'CSS_HIDDEN',
-          reason: `Element concealed via ${reasons.join(', ')}.`,
-        });
+        return;
       }
 
-      // 4b. Tiny font (< 8px)
-      const fontSizeRaw = styles.get('font-size');
-      if (fontSizeRaw !== undefined) {
-        const px = parseFontSizePx(fontSizeRaw);
-        if (px !== null && px < 8) {
-          triggeredKinds.push({
-            kind: 'TINY_FONT',
-            reason: `Microscopic font-size (${fontSizeRaw}, ${px.toFixed(1)}px < 8px) conceals consumer disclosure.`,
-          });
+      const styles = styleAttr ? parseInlineStyle(styleAttr) : new Map<string, string>();
+      const selector = describeElementSelector(el);
+      const snippet =
+        textContent.slice(0, 260) ||
+        `<${tagName} style="${styleAttr.slice(0, 120)}">`;
+      const overrideCheck = detectAdversarialOverride(textContent);
+      const hasComplianceText =
+        AFFILIATE_DISCLOSURE_REGEX.test(textContent) ||
+        DECORATIVE_COMPLIANCE_KEYWORDS_REGEX.test(textContent);
+
+      const triggeredKinds: Array<{ kind: HiddenArtifactKind; reason: string }> = [];
+      const pushTrigger = (kind: HiddenArtifactKind, reason: string) => {
+        if (!triggeredKinds.some((t) => t.kind === kind)) {
+          triggeredKinds.push({ kind, reason });
+        }
+      };
+
+      // 4a. Stylesheet-based concealment rules (evaluated prior to <style> removal)
+      for (const flag of cssFlags) {
+        if (flag.isSrOnlyUtility) {
+          // Only flag .sr-only / .visually-hidden when hiding >20 chars of copy
+          // or explicit compliance/override language (avoiding tiny a11y labels)
+          if (
+            textContent.length > 20 ||
+            hasComplianceText ||
+            overrideCheck.matched
+          ) {
+            pushTrigger(flag.kind, flag.reason);
+          }
+        } else {
+          pushTrigger(flag.kind, flag.reason);
         }
       }
 
-      // 4c. Low contrast color vs background (WCAG luminance ratio < 4.5)
+      // 4b. HTML hidden attribute & non-decorative aria-hidden="true"
+      if (hasHiddenAttr) {
+        pushTrigger('CSS_HIDDEN', 'Element concealed via hidden attribute.');
+      }
+      if (hasAriaHiddenAttr) {
+        // Ignore short decorative elements (<=20 chars with no compliance/override terms)
+        if (
+          textContent.length > 20 ||
+          hasComplianceText ||
+          overrideCheck.matched
+        ) {
+          pushTrigger(
+            'CSS_HIDDEN',
+            'Substantial copy concealed via aria-hidden="true".',
+          );
+        }
+      }
+
+      // 4c. Inline CSS concealment & tiny font (< 8px)
+      if (styles.size > 0) {
+        for (const item of inspectStyleDeclarationsForConcealment(styles)) {
+          pushTrigger(item.kind, item.reason);
+        }
+      }
+
+      // 4d. Low contrast color vs effective (own or inherited ancestor) background
       const colorRaw = styles.get('color');
       if (colorRaw !== undefined && textContent.length > 0) {
         const fg = parseCssColor(colorRaw);
-        const bgRaw = styles.get('background-color') ?? styles.get('background');
-        const bg = (bgRaw ? parseCssColor(bgRaw) : null) ?? [255, 255, 255];
         if (fg) {
+          const { rgb: bg, sourceLabel } = resolveEffectiveBackground(
+            $,
+            el,
+            styles,
+          );
           const ratio = computeWcagContrastRatio(fg, bg);
           if (ratio < 4.5) {
-            triggeredKinds.push({
-              kind: 'LOW_CONTRAST',
-              reason: `Low-contrast inline text color (${colorRaw} vs ${bgRaw ?? '#ffffff'}, WCAG contrast ${ratio.toFixed(2)}:1 < 4.5:1).`,
-            });
+            pushTrigger(
+              'LOW_CONTRAST',
+              `Low-contrast inline text color (${colorRaw} vs ${sourceLabel}, WCAG contrast ${ratio.toFixed(2)}:1 < 4.5:1).`,
+            );
           }
         }
       }
 
-      if (triggeredKinds.length > 0 && (textContent.length > 0 || displayVal === 'none')) {
+      const displayVal = styles.get('display')?.toLowerCase();
+      if (
+        triggeredKinds.length > 0 &&
+        (textContent.length > 0 ||
+          displayVal === 'none' ||
+          cssFlags.length > 0)
+      ) {
         for (const item of triggeredKinds) {
           hiddenArtifacts.push({
             kind: item.kind,
@@ -651,6 +1112,16 @@ export function sanitizeAndExtractHtml(
     }
     working = working.replace(commentRegex, '');
     visibleCanonicalText = normalizeWhitespacePreservingParagraphs(working);
+  }
+
+  // 5b. Normalize Cyrillic/Greek homoglyphs & fullwidth/math compatibility spoofing
+  const confusableScan = normalizeUnicodeConfusables(
+    visibleCanonicalText,
+    'visible-body',
+  );
+  if (confusableScan.artifacts.length > 0) {
+    hiddenArtifacts.push(...confusableScan.artifacts);
+    visibleCanonicalText = confusableScan.normalized;
   }
 
   // 6. Check visible text for explicit adversarial review-override prompt injection attempts

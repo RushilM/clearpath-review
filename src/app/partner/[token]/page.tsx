@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
+  Info,
   Plus,
 } from 'lucide-react';
 import {
@@ -21,6 +22,10 @@ import {
   SEVERITY_RANK,
   type Severity,
 } from '@/lib/domain/enums';
+import {
+  formatDisplayPartnerUrl,
+  isDirectCopyReplacement,
+} from '@/lib/domain/rewrite-guard';
 import type {
   AnalyzeResultDTO,
   PartnerPortalDTO,
@@ -51,7 +56,113 @@ interface SubmissionConfirmation {
   newVersionNumber: number;
   contentSha256?: string;
   riskScore?: number;
+  status?: string;
+  findingsCount?: number;
+  driftResolved?: boolean;
   submittedAt: string;
+}
+
+type PartnerPortalPlacementWithSanitized = PartnerPortalPlacementDTO & {
+  canonicalText?: string | null;
+  rawContent?: string | null;
+  hadHiddenMarkup?: boolean;
+};
+
+type PartnerPortalResponse = Omit<PartnerPortalDTO, 'placements'> & {
+  placements: PartnerPortalPlacementWithSanitized[];
+};
+
+const HTML_COMMENT_RE = /<!--[\s\S]*?-->/;
+const HIDDEN_STYLE_RE =
+  /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.[0-1]\d*)?(?:[;\s"']|$)|font-size\s*:\s*[0-7](?:\.\d+)?px/i;
+const HTML_TAG_RE =
+  /<\/?(?:html|head|body|article|section|div|span|p|h[1-6]|header|footer|main|style|script|table|tr|td|ul|ol|li|a|small|strong|em|br)\b[^>]*>/i;
+
+function sanitizeDisplayUrls(text: string): string {
+  return text.replace(
+    /(?:https?:\/\/[^\s/]+)?\/mock-affiliates\/([a-z0-9][a-z0-9-]{0,63})/gi,
+    (match) => formatDisplayPartnerUrl(match),
+  );
+}
+
+function stripHtmlFallback(rawHtml: string): string {
+  if (typeof window !== 'undefined' && typeof DOMParser !== 'undefined') {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(rawHtml, 'text/html');
+      const removable = doc.querySelectorAll('script, style, noscript');
+      removable.forEach((el) => el.remove());
+
+      const allElements = Array.from(doc.body.querySelectorAll('*'));
+      for (const el of allElements) {
+        const inlineStyle = el.getAttribute('style') ?? '';
+        if (
+          HIDDEN_STYLE_RE.test(inlineStyle) ||
+          el.hasAttribute('hidden') ||
+          el.getAttribute('aria-hidden') === 'true'
+        ) {
+          el.remove();
+        }
+      }
+
+      const blocks = Array.from(
+        doc.body.querySelectorAll('h1, h2, h3, h4, h5, h6, p, li, footer'),
+      )
+        .map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+
+      if (blocks.length > 0) {
+        return Array.from(new Set(blocks)).join('\n\n');
+      }
+
+      const fallbackText = (doc.body.textContent ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (fallbackText) return fallbackText;
+    } catch {
+      // Fall through to regex sanitization
+    }
+  }
+
+  return rawHtml
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(
+      /<([a-z0-9]+)[^>]*style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.[0-1]\d*)?|font-size\s*:\s*[0-7](?:\.\d+)?px)[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi,
+      ' ',
+    )
+    .replace(/<\/(?:p|div|section|article|h[1-6]|li|footer|header|br)>/gi, '\n\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function resolveEditorCopy(
+  placement: PartnerPortalPlacementWithSanitized,
+): { copy: string; hadHiddenMarkup: boolean } {
+  const rawSource = placement.rawContent ?? placement.currentCopy ?? '';
+  const rawHasHiddenMarkup =
+    HTML_COMMENT_RE.test(rawSource) || HIDDEN_STYLE_RE.test(rawSource);
+  const rawHasHtml = HTML_TAG_RE.test(rawSource);
+
+  const apiCanonical =
+    typeof placement.canonicalText === 'string'
+      ? placement.canonicalText.trim()
+      : '';
+
+  const copy =
+    apiCanonical.length > 0 && !HTML_TAG_RE.test(apiCanonical)
+      ? apiCanonical
+      : rawHasHtml || rawHasHiddenMarkup
+        ? stripHtmlFallback(rawSource)
+        : rawSource;
+
+  const hadHiddenMarkup =
+    Boolean(placement.hadHiddenMarkup) || rawHasHiddenMarkup;
+
+  return { copy, hadHiddenMarkup };
 }
 
 function formatRateStripSummary(rc: RateCardEntryDTO): string {
@@ -76,12 +187,13 @@ export default function ScopedPartnerPortalPage() {
 
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
-  const [portal, setPortal] = React.useState<PartnerPortalDTO | null>(null);
+  const [portal, setPortal] = React.useState<PartnerPortalResponse | null>(null);
 
   const [selectedAssetId, setSelectedAssetId] = React.useState<string | null>(
     null,
   );
   const [draftCopy, setDraftCopy] = React.useState('');
+  const [hiddenMarkupStripped, setHiddenMarkupStripped] = React.useState(false);
   const [submitterEmail, setSubmitterEmail] = React.useState('');
   const [submitNote, setSubmitNote] = React.useState('');
 
@@ -117,7 +229,7 @@ export default function ScopedPartnerPortalPage() {
                 : `Unable to load partner portal (HTTP ${res.status})`),
           );
         }
-        const data = (await res.json()) as PartnerPortalDTO;
+        const data = (await res.json()) as PartnerPortalResponse;
         setPortal(data);
         const firstPlacement = data.placements[0] ?? null;
         if (firstPlacement) {
@@ -149,14 +261,15 @@ export default function ScopedPartnerPortalPage() {
     return () => controller.abort();
   }, [loadPortal]);
 
-  const activePlacement: PartnerPortalPlacementDTO | null = React.useMemo(() => {
-    if (!portal) return null;
-    return (
-      portal.placements.find((p) => p.assetId === selectedAssetId) ??
-      portal.placements[0] ??
-      null
-    );
-  }, [portal, selectedAssetId]);
+  const activePlacement: PartnerPortalPlacementWithSanitized | null =
+    React.useMemo(() => {
+      if (!portal) return null;
+      return (
+        portal.placements.find((p) => p.assetId === selectedAssetId) ??
+        portal.placements[0] ??
+        null
+      );
+    }, [portal, selectedAssetId]);
 
   const activeRateCard = React.useMemo(() => {
     if (!portal) return null;
@@ -174,7 +287,13 @@ export default function ScopedPartnerPortalPage() {
 
   const activeAssetId = activePlacement?.assetId ?? null;
   const activeVersionNumber = activePlacement?.currentVersionNumber ?? null;
-  const activeCurrentCopy = activePlacement?.currentCopy ?? '';
+  const resolvedEditorState = React.useMemo(
+    () =>
+      activePlacement
+        ? resolveEditorCopy(activePlacement)
+        : { copy: '', hadHiddenMarkup: false },
+    [activePlacement],
+  );
   const lastSyncedPlacementKeyRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
@@ -182,12 +301,15 @@ export default function ScopedPartnerPortalPage() {
     const key = `${activeAssetId}:${activeVersionNumber}`;
     if (lastSyncedPlacementKeyRef.current === key) return;
     lastSyncedPlacementKeyRef.current = key;
-    setDraftCopy(activeCurrentCopy);
+    setDraftCopy(resolvedEditorState.copy);
+    setHiddenMarkupStripped(resolvedEditorState.hadHiddenMarkup);
     setLiveAnalysis(null);
     setLiveAnalysisAssetId(null);
     lastAnalyzedAssetIdRef.current = null;
-    setConfirmation(null);
-  }, [activeAssetId, activeVersionNumber, activeCurrentCopy]);
+    setConfirmation((prev) =>
+      prev && prev.assetId === activeAssetId ? prev : null,
+    );
+  }, [activeAssetId, activeVersionNumber, resolvedEditorState]);
 
   const activeProduct = activePlacement?.product ?? null;
   const activeTitle = activePlacement?.title ?? '';
@@ -250,11 +372,10 @@ export default function ScopedPartnerPortalPage() {
     };
   }, [partnerId, activeAssetId, activeProduct, activeTitle, draftCopy]);
 
-  const handleApplyFix = (
+  const handleInsertText = (
     exactQuote: string | null,
-    suggestedRewrite: string | null,
+    replacementText: string,
   ) => {
-    if (!suggestedRewrite) return;
     if (
       exactQuote &&
       draftCopy.toLowerCase().includes(exactQuote.toLowerCase())
@@ -262,18 +383,31 @@ export default function ScopedPartnerPortalPage() {
       const idx = draftCopy.toLowerCase().indexOf(exactQuote.toLowerCase());
       setDraftCopy(
         draftCopy.slice(0, idx) +
-          suggestedRewrite +
+          replacementText +
           draftCopy.slice(idx + exactQuote.length),
       );
     } else if (
       !draftCopy
         .toLowerCase()
-        .includes(suggestedRewrite.toLowerCase().slice(0, 32))
+        .includes(replacementText.toLowerCase().slice(0, 32))
     ) {
       setDraftCopy((prev) =>
-        prev.trim() ? `${prev.trim()}\n\n${suggestedRewrite}` : suggestedRewrite,
+        prev.trim() ? `${prev.trim()}\n\n${replacementText}` : replacementText,
       );
     }
+  };
+
+  const handleApplyFix = (
+    exactQuote: string | null,
+    suggestedRewrite: string | null,
+  ) => {
+    if (!suggestedRewrite || !isDirectCopyReplacement(suggestedRewrite)) return;
+    handleInsertText(exactQuote, suggestedRewrite);
+  };
+
+  const handleInsertDisclosure = (disclosureBody: string) => {
+    if (!disclosureBody.trim()) return;
+    handleInsertText(null, disclosureBody.trim());
   };
 
   const handleSubmitCorrectedCopy = async () => {
@@ -308,6 +442,9 @@ export default function ScopedPartnerPortalPage() {
         newVersionNumber?: number;
         contentSha256?: string;
         riskScore?: number;
+        status?: string;
+        findingsCount?: number;
+        driftResolved?: boolean;
         submittedAt?: string;
       };
 
@@ -316,18 +453,33 @@ export default function ScopedPartnerPortalPage() {
         data.versionNumber ??
         activePlacement.currentVersionNumber + 1;
 
+      const resolvedFlag =
+        typeof data.driftResolved === 'boolean'
+          ? data.driftResolved
+          : (data.findingsCount ?? 0) === 0;
+
       setConfirmation({
         assetId: data.assetId ?? activePlacement.assetId,
         assetCode: data.assetCode ?? activePlacement.assetCode,
         newVersionNumber: nextVersion,
         contentSha256: data.contentSha256,
         riskScore: data.riskScore ?? liveAnalysis?.riskScore,
+        status: data.status,
+        findingsCount: data.findingsCount,
+        driftResolved: resolvedFlag,
         submittedAt: data.submittedAt ?? new Date().toISOString(),
       });
 
-      toast.success('Corrected copy submitted', {
-        description: `Created version v${nextVersion} for ClearPath compliance verification.`,
-      });
+      toast.success(
+        resolvedFlag
+          ? 'Drift alert closed & copy submitted'
+          : 'Corrected copy submitted',
+        {
+          description: resolvedFlag
+            ? `Version v${nextVersion} closed the active drift alert and is queued for compliance verification.`
+            : `Created version v${nextVersion} for ClearPath compliance verification.`,
+        },
+      );
 
       await loadPortal();
     } catch (err) {
@@ -485,37 +637,73 @@ export default function ScopedPartnerPortalPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Submission Confirmation Banner */}
+            {/* Submission Confirmation Card */}
             {confirmation && (
-              <div className="rounded-lg border border-success-border bg-success-bg px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <StatusDot
-                    tone="success"
-                    emphasis="semantic"
-                    label={`Submitted ${confirmation.assetCode} v${confirmation.newVersionNumber}`}
-                  />
+              <div
+                role="status"
+                className="rounded-lg border border-success-border bg-success-bg px-4 py-4 flex flex-wrap items-start justify-between gap-4"
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <CheckCircle2
+                      className="h-4 w-4 text-success shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[13.5px] font-semibold text-ink">
+                      Submitted {confirmation.assetCode} v
+                      {confirmation.newVersionNumber}
+                    </span>
+                    {confirmation.driftResolved && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface border border-success-border text-success-text">
+                        Drift alert closed
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-ink-secondary leading-relaxed">
-                    Your corrected copy has been queued for ClearPath
-                    verification.
+                    {confirmation.driftResolved
+                      ? 'The open drift alert has been closed and your updated copy has been queued for ClearPath compliance verification.'
+                      : (confirmation.findingsCount ?? 0) === 0
+                        ? 'Your updated copy passed automated checks with zero blockers and has been queued for ClearPath compliance verification.'
+                        : 'Your updated copy has been queued for ClearPath compliance verification. Resolve any remaining blockers below to close the active drift alert.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-tertiary tabular-nums">
                     {confirmation.contentSha256 && (
-                      <>
-                        {' '}
-                        Receipt{' '}
+                      <span>
+                        SHA-256 receipt{' '}
                         <span className="font-mono text-ink">
                           {shortHash(confirmation.contentSha256, 12)}
                         </span>
-                      </>
+                      </span>
                     )}
-                  </p>
+                    {typeof confirmation.riskScore === 'number' && (
+                      <span>Risk score {confirmation.riskScore}/100</span>
+                    )}
+                    {confirmation.status && (
+                      <span>
+                        Status:{' '}
+                        {confirmation.status === 'ESCALATED_LEGAL'
+                          ? 'Queued for Legal verification'
+                          : 'Queued for Compliance verification'}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <Link
-                  href={`/assets/${encodeURIComponent(confirmation.assetId)}`}
-                  className="h-7 px-2.5 rounded-md border border-line bg-surface hover:bg-surface-hover text-xs font-medium text-ink inline-flex items-center gap-1 transition-colors duration-100"
-                >
-                  View in ClearPath
-                  <ArrowUpRight className="h-3.5 w-3.5 text-ink-tertiary" />
-                </Link>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    href={`/assets/${encodeURIComponent(confirmation.assetId)}`}
+                    className="h-8 px-3 rounded-md border border-line bg-surface hover:bg-surface-hover text-xs font-medium text-ink inline-flex items-center gap-1 transition-colors duration-100"
+                  >
+                    View in ClearPath
+                    <ArrowUpRight className="h-3.5 w-3.5 text-ink-tertiary" />
+                  </Link>
+                  <Link
+                    href="/affiliates"
+                    className="h-8 px-2.5 rounded-md text-xs font-medium text-ink-secondary hover:text-ink hover:bg-surface inline-flex items-center gap-1 transition-colors duration-100"
+                  >
+                    Affiliates
+                  </Link>
+                </div>
               </div>
             )}
 
@@ -572,7 +760,9 @@ export default function ScopedPartnerPortalPage() {
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono text-[11.5px]">
-                            {activePlacement.monitoredUrl}
+                            {formatDisplayPartnerUrl(
+                              activePlacement.monitoredUrl,
+                            )}
                           </span>
                         </>
                       )}
@@ -608,7 +798,7 @@ export default function ScopedPartnerPortalPage() {
                             </span>
                           </div>
                           <p className="text-xs text-ink-secondary leading-relaxed">
-                            {drift.summary}
+                            {sanitizeDisplayUrls(drift.summary)}
                           </p>
                           {drift.cloakingPayload && (
                             <div className="space-y-1">
@@ -627,6 +817,20 @@ export default function ScopedPartnerPortalPage() {
 
                   {/* Corrected Copy Editor */}
                   <div className="space-y-4">
+                    {hiddenMarkupStripped && (
+                      <div className="rounded-md border border-line bg-canvas px-3 py-2 text-xs text-ink-secondary flex items-start gap-2 leading-relaxed">
+                        <Info
+                          className="h-3.5 w-3.5 text-ink-tertiary shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          Hidden HTML markup and concealed comments were
+                          stripped automatically; edit the consumer-visible
+                          disclosure copy below.
+                        </span>
+                      </div>
+                    )}
+
                     <div>
                       <FieldLabel htmlFor="partner-copy-editor" required>
                         Corrected placement copy
@@ -698,7 +902,7 @@ export default function ScopedPartnerPortalPage() {
                             <Button
                               variant="outline"
                               size="xs"
-                              onClick={() => handleApplyFix(null, disc.body)}
+                              onClick={() => handleInsertDisclosure(disc.body)}
                               className="shrink-0"
                             >
                               <Plus className="h-3 w-3" />
@@ -765,20 +969,30 @@ export default function ScopedPartnerPortalPage() {
                               {finding.explanation}
                             </p>
 
-                            {finding.suggestedRewrite && (
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                onClick={() =>
-                                  handleApplyFix(
-                                    finding.exactQuote,
-                                    finding.suggestedRewrite,
-                                  )
-                                }
-                              >
-                                Apply suggested fix
-                              </Button>
-                            )}
+                            {finding.suggestedRewrite &&
+                              (isDirectCopyReplacement(
+                                finding.suggestedRewrite,
+                              ) ? (
+                                <Button
+                                  variant="outline"
+                                  size="xs"
+                                  onClick={() =>
+                                    handleApplyFix(
+                                      finding.exactQuote,
+                                      finding.suggestedRewrite,
+                                    )
+                                  }
+                                >
+                                  Apply suggested fix
+                                </Button>
+                              ) : (
+                                <div className="rounded-md border border-line bg-canvas px-2.5 py-2 text-[11.5px] text-ink-secondary leading-relaxed">
+                                  <span className="font-medium text-ink">
+                                    Guidance:{' '}
+                                  </span>
+                                  {finding.suggestedRewrite}
+                                </div>
+                              ))}
                           </div>
                         ))}
                       </div>

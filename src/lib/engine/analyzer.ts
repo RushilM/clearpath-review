@@ -396,6 +396,10 @@ export async function runComplianceAnalysis(
   let llmQuotedDrops = 0;
   let llmDurationMs: number | undefined;
   let llmModelUsed: string | null = null;
+  let spotlightNonce: string | null = null;
+  let applicableRuleCount = allRuleDtos.filter((r) =>
+    ruleAppliesToContext(r, input.product, input.channel),
+  ).length;
   let degradedFallbackReason: string | null = null;
   let verifiedLlmFindings: VerifiedLlmFinding[] = [];
 
@@ -432,6 +436,7 @@ export async function runComplianceAnalysis(
             ruleAppliesToContext(r, input.product, input.channel) &&
             r.id !== 'SEC-CLOAK-01',
         );
+        applicableRuleCount = applicableRules.length;
         const applicableRulesById = new Map<string, RuleDTO>(
           applicableRules.map((r) => [r.id, r]),
         );
@@ -450,6 +455,7 @@ export async function runComplianceAnalysis(
         llmInvoked = true;
         llmDurationMs = llmResult.durationMs;
         llmModelUsed = llmResult.modelUsed;
+        spotlightNonce = llmResult.nonce;
 
         if (!llmResult.ok) {
           // Fail-closed: degrade cleanly to DETERMINISTIC_FALLBACK
@@ -511,6 +517,15 @@ export async function runComplianceAnalysis(
     now,
   });
 
+  const modelPolicy = llmInvoked
+    ? `${llmModelUsed ?? 'llm'} · tools=0 · read-only · temp=0 · allowlist=${applicableRuleCount} rules`
+    : `deterministic-only · ${deterministicOutput.evaluatedRuleIds.length} active statutory & rate-card rules`;
+
+  const visibleExcerpt = sanitizeResult.visibleCanonicalText
+    ? sanitizeResult.visibleCanonicalText.slice(0, 600)
+    : null;
+  const rawSnippet = input.rawContent ? input.rawContent.slice(0, 800) : null;
+
   const securityTelemetry: SecurityTelemetry = {
     ...sanitizeResult.securityTelemetry,
     cloakingBlockedTier0:
@@ -521,6 +536,11 @@ export async function runComplianceAnalysis(
     llmDurationMs,
     engineDurationMs: Math.max(1, Date.now() - startedAt),
     degradedFallbackReason,
+    spotlightNonce,
+    deterministicFloorApplied: routing.appliedFloor,
+    visibleExcerpt,
+    rawSnippet,
+    modelPolicy,
   };
 
   return {

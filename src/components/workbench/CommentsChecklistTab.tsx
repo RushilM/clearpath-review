@@ -14,17 +14,10 @@ import { formatRelativeTime } from '@/lib/utils';
 import { Button, FieldLabel, Input, StatusDot, Textarea } from '@/components/ui';
 import { useWorkspace } from '@/components/shell';
 
-export interface ChecklistAttestationState {
-  ratesVerified: boolean;
-  disclosuresVerified: boolean;
-}
-
 interface CommentsChecklistTabProps {
   detail: AssetDetailDTO;
   selectedVersion: AssetVersionDTO;
   findingsForVersion: FindingDTO[];
-  attestations: ChecklistAttestationState;
-  onAttestationsChange: (next: ChecklistAttestationState) => void;
   onCommentAdded: () => Promise<void>;
   prefillQuote?: string | null;
 }
@@ -33,8 +26,6 @@ export function CommentsChecklistTab({
   detail,
   selectedVersion,
   findingsForVersion,
-  attestations,
-  onAttestationsChange,
   onCommentAdded,
   prefillQuote,
 }: CommentsChecklistTabProps) {
@@ -138,94 +129,52 @@ export function CommentsChecklistTab({
 
   return (
     <div className="space-y-5">
-      {/* 1. Verification Checklist */}
+      {/* 1. Automated Pre-Approval Verification Summary (Read-Only) */}
       <section className="rounded-lg border border-line bg-surface overflow-hidden">
         <div className="px-4 py-2.5 border-b border-line-subtle bg-canvas flex items-center justify-between gap-2">
           <h3 className="text-[13px] font-semibold text-ink">
-            Pre-approval checklist
+            Automated pre-approval checks
           </h3>
-          <span className="text-xs text-ink-tertiary">Logged on approve</span>
+          <span className="text-xs text-ink-tertiary tabular-nums">
+            v{selectedVersion.versionNumber}
+          </span>
         </div>
 
-        <div className="p-4 space-y-3">
-          <div className="space-y-2">
-            {[
-              {
-                label: 'Live Rate Card match',
-                ok: !hasRateDrift,
-                detail: hasRateDrift
-                  ? 'Quoted rate diverges from active Live Rate Card.'
-                  : detail.rateCard
-                    ? `Verified against Live Rate Card v${detail.rateCard.version}.`
-                    : 'No rate divergence detected.',
-              },
-              {
-                label: 'Required statutory disclosures',
-                ok: !hasDisclosureGap,
-                detail: hasDisclosureGap
-                  ? 'One or more triggered disclosures are still missing.'
-                  : 'All triggered statutory disclosures verified.',
-              },
-              {
-                label: 'Zero unmitigated critical blockers',
-                ok: !hasCriticalHardStop,
-                detail: hasCriticalHardStop
-                  ? 'Open critical finding(s) block final approval.'
-                  : 'Clear of open critical blockers.',
-              },
-            ].map((item) => (
-              <div key={item.label} className="space-y-0.5 text-xs">
-                <StatusDot
-                  tone={item.ok ? 'success' : 'danger'}
-                  emphasis="semantic"
-                  label={item.label}
-                />
-                <div className="text-ink-tertiary pl-3">{item.detail}</div>
-              </div>
-            ))}
-          </div>
-
-          <div className="pt-3 border-t border-line-subtle space-y-2">
-            <div className="text-xs font-medium text-ink-secondary">
-              Reviewer attestations
+        <div className="p-4 space-y-2.5">
+          {[
+            {
+              label: 'Live Rate Card match',
+              ok: !hasRateDrift,
+              detail: hasRateDrift
+                ? 'Quoted rate diverges from active Live Rate Card.'
+                : detail.rateCard
+                  ? `Verified against Live Rate Card v${detail.rateCard.version}.`
+                  : 'No rate divergence detected.',
+            },
+            {
+              label: 'Required statutory disclosures',
+              ok: !hasDisclosureGap,
+              detail: hasDisclosureGap
+                ? 'One or more triggered disclosures are still missing.'
+                : 'All triggered statutory disclosures verified.',
+            },
+            {
+              label: 'Zero unmitigated critical blockers',
+              ok: !hasCriticalHardStop,
+              detail: hasCriticalHardStop
+                ? 'Open critical finding(s) block final approval.'
+                : 'Clear of open critical blockers.',
+            },
+          ].map((item) => (
+            <div key={item.label} className="space-y-0.5 text-xs">
+              <StatusDot
+                tone={item.ok ? 'success' : 'danger'}
+                emphasis="semantic"
+                label={item.label}
+              />
+              <div className="text-ink-tertiary pl-3">{item.detail}</div>
             </div>
-
-            <label className="flex items-start gap-2.5 p-2.5 rounded-md border border-line hover:bg-surface-hover cursor-pointer transition-colors duration-100">
-              <input
-                type="checkbox"
-                checked={attestations.ratesVerified}
-                onChange={(e) =>
-                  onAttestationsChange({
-                    ...attestations,
-                    ratesVerified: e.target.checked,
-                  })
-                }
-                className="mt-0.5 h-3.5 w-3.5 rounded border-line-strong accent-primary"
-              />
-              <span className="text-xs text-ink-secondary leading-snug">
-                Verified quoted APRs, fees, and representative payment examples
-                against ClearPath&apos;s active Live Rate Card.
-              </span>
-            </label>
-
-            <label className="flex items-start gap-2.5 p-2.5 rounded-md border border-line hover:bg-surface-hover cursor-pointer transition-colors duration-100">
-              <input
-                type="checkbox"
-                checked={attestations.disclosuresVerified}
-                onChange={(e) =>
-                  onAttestationsChange({
-                    ...attestations,
-                    disclosuresVerified: e.target.checked,
-                  })
-                }
-                className="mt-0.5 h-3.5 w-3.5 rounded border-line-strong accent-primary"
-              />
-              <span className="text-xs text-ink-secondary leading-snug">
-                Verified mandatory disclosures, channel constraints, and offer
-                expiration dates are clear and conspicuous.
-              </span>
-            </label>
-          </div>
+          ))}
         </div>
       </section>
 

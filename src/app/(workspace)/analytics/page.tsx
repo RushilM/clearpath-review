@@ -1,10 +1,9 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
-import { AlertTriangle, Download, Printer } from 'lucide-react';
+import { AlertTriangle, Download, ShieldCheck } from 'lucide-react';
 import type {
   AnalyticsDTO,
   AuditChainVerification,
@@ -35,8 +34,7 @@ function resolveTab(param: string | null): ReportsTab {
 function AnalyticsPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { actorName, actorRole, workspaceRevision, bumpWorkspaceRevision } =
-    useWorkspace();
+  const { actorName, actorRole, workspaceRevision } = useWorkspace();
 
   const tabParam = searchParams.get('tab');
   const [activeTab, setActiveTab] = React.useState<ReportsTab>(() =>
@@ -104,11 +102,22 @@ function AnalyticsPageInner() {
     );
   };
 
-  const handleExportJson = async () => {
+  const handleVerifyChain = React.useCallback(async () => {
+    const res = await fetch('/api/audit', { cache: 'no-store' });
+    if (!res.ok) {
+      throw new Error(`Chain verification failed (HTTP ${res.status})`);
+    }
+    const audData = (await res.json()) as AuditApiResponse;
+    setAuditEvents(audData.events ?? []);
+    setVerification(audData.verification ?? null);
+    return audData.verification ?? null;
+  }, []);
+
+  const handleExportJson = React.useCallback(async () => {
     setExporting(true);
     try {
       const query = new URLSearchParams({
-        logExport: '1',
+        download: '1',
         actorName,
         actorRole,
       });
@@ -132,39 +141,41 @@ function AnalyticsPageInner() {
       a.remove();
       URL.revokeObjectURL(url);
 
-      bumpWorkspaceRevision();
-      toast.success('Examiner packet exported', {
+      toast.success('Examiner JSON exported', {
         description:
           'Downloaded JSON packet with SHA-256 chain verification and active rate snapshot.',
       });
     } catch (err) {
-      toast.error('Failed to export JSON packet', {
+      toast.error('Failed to export Examiner JSON', {
         description:
           err instanceof Error ? err.message : 'Unable to reach export route.',
       });
     } finally {
       setExporting(false);
     }
-  };
+  }, [actorName, actorRole]);
 
   return (
     <div className="max-w-6xl mx-auto px-6 lg:px-8 py-6 space-y-5">
       <PageHeaderActions>
-        <Link
-          href="/audit/certificate"
-          className="h-8 px-2.5 rounded-md border border-line bg-surface hover:bg-surface-hover hover:border-line-strong text-[12.5px] font-medium text-ink inline-flex items-center gap-1.5 transition-colors duration-100 whitespace-nowrap"
-        >
-          <Printer className="h-3.5 w-3.5 text-ink-tertiary" />
-          Print Certificate
-        </Link>
+        {activeTab !== 'audit' && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleTabChange('audit')}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-ink-tertiary" />
+            Audit Log
+          </Button>
+        )}
         <Button
-          variant="outline"
+          variant="primary"
           size="sm"
           loading={exporting}
           onClick={() => void handleExportJson()}
         >
-          <Download className="h-3.5 w-3.5 text-ink-tertiary" />
-          Export JSON
+          <Download className="h-3.5 w-3.5" />
+          Download Examiner JSON
         </Button>
       </PageHeaderActions>
 
@@ -201,6 +212,9 @@ function AnalyticsPageInner() {
             events={auditEvents}
             verification={verification}
             loading={loading}
+            exporting={exporting}
+            onVerifyChain={handleVerifyChain}
+            onDownloadExaminerJson={handleExportJson}
           />
         </TabsContent>
       </Tabs>

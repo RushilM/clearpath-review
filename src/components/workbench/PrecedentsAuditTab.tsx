@@ -90,11 +90,11 @@ export function PrecedentsAuditTab({
             Record integrity &amp; retention
           </h3>
           <Link
-            href={`/audit/certificate?assetId=${encodeURIComponent(asset.id)}`}
+            href="/analytics?tab=audit"
             className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary hover:text-ink"
           >
             <FileCheck2 className="h-3.5 w-3.5" />
-            <span>Audit certificate</span>
+            <span>Audit Ledger</span>
             <ExternalLink className="h-3 w-3" />
           </Link>
         </div>

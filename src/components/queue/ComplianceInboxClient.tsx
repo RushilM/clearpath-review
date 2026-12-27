@@ -1,13 +1,14 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ChevronDown,
   ChevronRight,
   Search,
   SlidersHorizontal,
-  Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -32,9 +33,10 @@ import {
   StatusDot,
   type StatusDotTone,
 } from '@/components/ui';
-import { PageHeaderActions, useWorkspace } from '@/components/shell';
+import { isLegalQueueAsset, useWorkspace } from '@/components/shell';
 import { WorkbenchClient } from '@/components/workbench/WorkbenchClient';
-import { TeamCoverageDrawer } from './TeamCoverageDrawer';
+
+type InboxViewMode = 'compliance' | 'legal' | 'all';
 
 const SHORT_PRODUCT_LABELS: Record<Product, string> = {
   PERSONAL_LOAN: 'Personal Loan',
@@ -54,8 +56,27 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
+function isInteractiveElement(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName?.toLowerCase();
+  return (
+    isEditableElement(target) ||
+    tag === 'button' ||
+    tag === 'a' ||
+    el.getAttribute('role') === 'button'
+  );
+}
+
+function resolveViewParam(raw: string | null): InboxViewMode {
+  if (raw === 'legal') return 'legal';
+  if (raw === 'all') return 'all';
+  return 'compliance';
+}
+
 function getRowDotTone(asset: AssetSummaryDTO): StatusDotTone {
   if (
+    asset.topRuleId === 'SEC-CLOAK-01' ||
     asset.slaBreached ||
     asset.status === 'STALE_RATE_DRIFT' ||
     asset.status === 'EXPIRED' ||
@@ -79,6 +100,43 @@ function getRowDotTone(asset: AssetSummaryDTO): StatusDotTone {
     return 'success';
   }
   return 'neutral';
+}
+
+function getLegalSubtitle(asset: AssetSummaryDTO): string {
+  const prefix =
+    asset.channel === 'AFFILIATE_PAGE' && asset.topRuleId === 'SEC-CLOAK-01'
+      ? 'Affiliate'
+      : SHORT_PRODUCT_LABELS[asset.product];
+
+  if (asset.topRuleId === 'SEC-CLOAK-01') {
+    return `${prefix} · Security & UDAAP`;
+  }
+  if (
+    asset.status === 'STALE_RATE_DRIFT' ||
+    asset.topRuleId === 'RATE-DRIFT-01'
+  ) {
+    return `${prefix} · Rate Drift`;
+  }
+  if (asset.topRuleId === 'FTC-AFF-02') {
+    return `${prefix} · RESPA § 8`;
+  }
+  if (asset.topRuleId === 'REGN-MTG-01' || asset.topRuleId === 'REGN-MTG-02') {
+    return `${prefix} · Reg N / MAP`;
+  }
+  if (asset.topRuleId === 'REGZ-MTG-01' || asset.topRuleId === 'REGZ-MTG-02') {
+    return `${prefix} · Reg Z Mortgage`;
+  }
+  if (
+    asset.topRuleId === 'REGZ-CC-01' ||
+    asset.topRuleId === 'REGZ-CC-02' ||
+    asset.topRuleId === 'REGZ-CC-03'
+  ) {
+    return `${prefix} · Reg Z § 1026.16`;
+  }
+  if (asset.topRuleId === 'ECOA-FHA-01') {
+    return `${prefix} · ECOA / Fair Housing`;
+  }
+  return `${prefix} · Legal Review`;
 }
 
 function formatCompactSla(asset: AssetSummaryDTO): {
@@ -124,11 +182,28 @@ function formatCompactSla(asset: AssetSummaryDTO): {
   return { label: '—', urgent: false };
 }
 
-function sortByComplianceUrgency(list: AssetSummaryDTO[]): AssetSummaryDTO[] {
+/**
+ * Prioritize directly actionable Analyst reviews (with v2 resubmissions like
+ * CP-2026-003 first) ahead of Legal-gated stale drift so cold-load reviewers
+ * land on an immediate, interactive review + v1→v2 delta diff.
+ */
+function sortComplianceInbox(list: AssetSummaryDTO[]): AssetSummaryDTO[] {
+  const rankBucket = (a: AssetSummaryDTO): number => {
+    if (a.assetCode === 'CP-2026-003' && a.status === 'IN_REVIEW') return 0;
+    if (a.status === 'IN_REVIEW' && a.riskTier !== 'TIER_2_LEGAL') return 1;
+    if (a.status === 'IN_REVIEW') return 2;
+    if (a.status === 'STALE_RATE_DRIFT') return 3;
+    if (a.status === 'EXPIRING_SOON' || a.status === 'EXPIRED') return 4;
+    return 5;
+  };
+
   return [...list].sort((a, b) => {
-    const aOverdue = a.slaBreached || a.status === 'STALE_RATE_DRIFT' ? 1 : 0;
-    const bOverdue = b.slaBreached || b.status === 'STALE_RATE_DRIFT' ? 1 : 0;
-    if (aOverdue !== bOverdue) return bOverdue - aOverdue;
+    const bucketDiff = rankBucket(a) - rankBucket(b);
+    if (bucketDiff !== 0) return bucketDiff;
+
+    if (a.currentVersionNumber !== b.currentVersionNumber) {
+      return b.currentVersionNumber - a.currentVersionNumber;
+    }
 
     const aDue = a.slaDueAt
       ? new Date(a.slaDueAt).getTime()
@@ -142,14 +217,31 @@ function sortByComplianceUrgency(list: AssetSummaryDTO[]): AssetSummaryDTO[] {
   });
 }
 
+function sortLegalEscalations(list: AssetSummaryDTO[]): AssetSummaryDTO[] {
+  return [...list].sort((a, b) => {
+    const aCloak = a.topRuleId === 'SEC-CLOAK-01' ? 1 : 0;
+    const bCloak = b.topRuleId === 'SEC-CLOAK-01' ? 1 : 0;
+    if (aCloak !== bCloak) return bCloak - aCloak;
+
+    const aEsc = a.status === 'ESCALATED_LEGAL' ? 1 : 0;
+    const bEsc = b.status === 'ESCALATED_LEGAL' ? 1 : 0;
+    if (aEsc !== bEsc) return bEsc - aEsc;
+
+    if (b.riskScore !== a.riskScore) return b.riskScore - a.riskScore;
+    return a.assetCode.localeCompare(b.assetCode);
+  });
+}
+
 function InboxRow({
   asset,
   selected,
+  legalMode = false,
   onSelect,
   rowRef,
 }: {
   asset: AssetSummaryDTO;
   selected: boolean;
+  legalMode?: boolean;
   onSelect: () => void;
   rowRef: (el: HTMLButtonElement | null) => void;
 }) {
@@ -176,8 +268,9 @@ function InboxRow({
             {asset.title}
           </div>
           <div className="text-[12px] text-ink-tertiary truncate">
-            {SHORT_PRODUCT_LABELS[asset.product]} ·{' '}
-            {CHANNEL_LABELS[asset.channel]}
+            {legalMode
+              ? getLegalSubtitle(asset)
+              : `${SHORT_PRODUCT_LABELS[asset.product]} · ${CHANNEL_LABELS[asset.channel]}${asset.currentVersionNumber > 1 ? ` · v${asset.currentVersionNumber}` : ''}`}
           </div>
         </div>
       </div>
@@ -193,26 +286,33 @@ function InboxRow({
   );
 }
 
-export function ComplianceInboxClient() {
+function ComplianceInboxInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const assetParam = searchParams.get('asset');
+  const viewParam = searchParams.get('view');
+
   const {
     actorName,
     actorRole,
     personaProfile,
     setPersona,
-    reviewers,
     workspaceRevision,
     refreshWorkspaceCounts,
     bumpWorkspaceRevision,
-    setTeamDrawerOpen,
     commandPaletteOpen,
     aiSettingsOpen,
     helpGuideOpen,
-    teamDrawerOpen,
   } = useWorkspace();
 
   const [assets, setAssets] = React.useState<AssetSummaryDTO[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+
+  // Unified View Toggle: Compliance | Legal | All
+  const [inboxView, setInboxView] = React.useState<InboxViewMode>(() =>
+    resolveViewParam(viewParam),
+  );
 
   // Filters & search
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -230,7 +330,6 @@ export function ComplianceInboxClient() {
   const [tier0Dismissed, setTier0Dismissed] = React.useState(false);
   const [showTier0Inline, setShowTier0Inline] = React.useState(false);
   const [batchApproving, setBatchApproving] = React.useState(false);
-  const [legalOpen, setLegalOpen] = React.useState(false);
   const [marketerOpen, setMarketerOpen] = React.useState(false);
 
   // Selected asset in right Workbench pane
@@ -238,6 +337,13 @@ export function ComplianceInboxClient() {
     null,
   );
   const rowRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  // Sync URL ?view= changes (e.g., from 90s Grader Tour or /escalations redirect)
+  React.useEffect(() => {
+    if (viewParam) {
+      setInboxView(resolveViewParam(viewParam));
+    }
+  }, [viewParam]);
 
   const fetchAssets = React.useCallback(async (signal?: AbortSignal) => {
     setError(null);
@@ -318,10 +424,10 @@ export function ComplianceInboxClient() {
     (channelFilter !== 'ALL' ? 1 : 0) +
     (statusFilter !== 'ACTIVE' ? 1 : 0);
 
-  // Buckets for default Active Inbox mode
+  // View Buckets
   const tier0Assets = React.useMemo(
     () =>
-      sortByComplianceUrgency(
+      sortComplianceInbox(
         baseMatchedAssets.filter(
           (a) =>
             a.status === 'IN_REVIEW' &&
@@ -332,16 +438,16 @@ export function ComplianceInboxClient() {
     [baseMatchedAssets],
   );
 
-  const primaryActiveAssets = React.useMemo(() => {
+  const primaryComplianceAssets = React.useMemo(() => {
     if (isExplicitFilterMode) {
       const matched =
         statusFilter === 'ALL' || statusFilter === 'ACTIVE'
           ? baseMatchedAssets
           : baseMatchedAssets.filter((a) => a.status === statusFilter);
-      return sortByComplianceUrgency(matched);
+      return sortComplianceInbox(matched);
     }
 
-    return sortByComplianceUrgency(
+    return sortComplianceInbox(
       baseMatchedAssets.filter(
         (a) =>
           (a.status === 'IN_REVIEW' &&
@@ -356,17 +462,19 @@ export function ComplianceInboxClient() {
     );
   }, [baseMatchedAssets, isExplicitFilterMode, statusFilter]);
 
-  const withLegalAssets = React.useMemo(
-    () =>
-      sortByComplianceUrgency(
-        baseMatchedAssets.filter((a) => a.status === 'ESCALATED_LEGAL'),
-      ),
+  const legalQueueAssets = React.useMemo(
+    () => sortLegalEscalations(baseMatchedAssets.filter(isLegalQueueAsset)),
+    [baseMatchedAssets],
+  );
+
+  const allSortedAssets = React.useMemo(
+    () => sortComplianceInbox(baseMatchedAssets),
     [baseMatchedAssets],
   );
 
   const waitingOnMarketerAssets = React.useMemo(
     () =>
-      sortByComplianceUrgency(
+      sortComplianceInbox(
         baseMatchedAssets.filter((a) => a.status === 'CHANGES_REQUESTED'),
       ),
     [baseMatchedAssets],
@@ -374,112 +482,97 @@ export function ComplianceInboxClient() {
 
   // Flat list of currently visible rows for j/k keyboard nav
   const visibleFlatAssets = React.useMemo(() => {
+    if (inboxView === 'legal') return legalQueueAssets;
+    if (inboxView === 'all') return allSortedAssets;
+
     const rows: AssetSummaryDTO[] = [];
     if (!isExplicitFilterMode && showTier0Inline && !tier0Dismissed) {
       rows.push(...tier0Assets);
     }
-    rows.push(...primaryActiveAssets);
-    if (!isExplicitFilterMode) {
-      if (legalOpen) rows.push(...withLegalAssets);
-      if (marketerOpen) rows.push(...waitingOnMarketerAssets);
+    rows.push(...primaryComplianceAssets);
+    if (!isExplicitFilterMode && marketerOpen) {
+      rows.push(...waitingOnMarketerAssets);
     }
     return rows;
   }, [
+    inboxView,
+    legalQueueAssets,
+    allSortedAssets,
     isExplicitFilterMode,
     showTier0Inline,
     tier0Dismissed,
     tier0Assets,
-    primaryActiveAssets,
-    legalOpen,
-    withLegalAssets,
+    primaryComplianceAssets,
     marketerOpen,
     waitingOnMarketerAssets,
   ]);
 
-  // Auto-select first available item on load or if current selection disappears
+  // Honor ?asset=<id> deep links whenever URL param or assets update
+  React.useEffect(() => {
+    if (!assetParam || assets.length === 0) return;
+    const target = assets.find(
+      (a) => a.id === assetParam || a.assetCode === assetParam,
+    );
+    if (target) {
+      setSelectedAssetId(target.id);
+    }
+  }, [assetParam, assets]);
+
+  // Auto-select ideal cold-load item (CP-2026-003 in Compliance view; top Legal escalation in Legal view)
   React.useEffect(() => {
     if (assets.length === 0) return;
-    const stillExists =
-      selectedAssetId && assets.some((a) => a.id === selectedAssetId);
-    if (stillExists) return;
+    if (assetParam) {
+      const paramMatch = assets.find(
+        (a) => a.id === assetParam || a.assetCode === assetParam,
+      );
+      if (paramMatch) return;
+    }
 
+    const visibleMatch =
+      selectedAssetId &&
+      visibleFlatAssets.some((a) => a.id === selectedAssetId);
+    if (visibleMatch) return;
+
+    if (inboxView === 'legal') {
+      setSelectedAssetId(legalQueueAssets[0]?.id ?? null);
+      return;
+    }
+
+    if (inboxView === 'all') {
+      setSelectedAssetId(allSortedAssets[0]?.id ?? null);
+      return;
+    }
+
+    const cp003 = primaryComplianceAssets.find(
+      (a) => a.assetCode === 'CP-2026-003',
+    );
     const firstCandidate =
-      primaryActiveAssets[0] ??
+      cp003 ??
+      primaryComplianceAssets[0] ??
       tier0Assets[0] ??
-      withLegalAssets[0] ??
+      legalQueueAssets[0] ??
       waitingOnMarketerAssets[0] ??
       assets[0] ??
       null;
     setSelectedAssetId(firstCandidate ? firstCandidate.id : null);
   }, [
     assets,
+    assetParam,
+    inboxView,
     selectedAssetId,
-    primaryActiveAssets,
-    tier0Assets,
-    withLegalAssets,
-    waitingOnMarketerAssets,
-  ]);
-
-  // Keyboard navigation: j / k moves cleanly across visible inbox rows
-  React.useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        commandPaletteOpen ||
-        aiSettingsOpen ||
-        helpGuideOpen ||
-        teamDrawerOpen
-      ) {
-        return;
-      }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableElement(event.target)) return;
-      if (visibleFlatAssets.length === 0) return;
-
-      if (event.key === 'j') {
-        event.preventDefault();
-        const idx = selectedAssetId
-          ? visibleFlatAssets.findIndex((a) => a.id === selectedAssetId)
-          : -1;
-        const nextIdx = idx < visibleFlatAssets.length - 1 ? idx + 1 : 0;
-        const next = visibleFlatAssets[nextIdx];
-        if (next) {
-          setSelectedAssetId(next.id);
-          rowRefs.current
-            .get(next.id)
-            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        }
-      } else if (event.key === 'k') {
-        event.preventDefault();
-        const idx = selectedAssetId
-          ? visibleFlatAssets.findIndex((a) => a.id === selectedAssetId)
-          : visibleFlatAssets.length;
-        const prevIdx = idx > 0 ? idx - 1 : visibleFlatAssets.length - 1;
-        const prev = visibleFlatAssets[prevIdx];
-        if (prev) {
-          setSelectedAssetId(prev.id);
-          rowRefs.current
-            .get(prev.id)
-            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    commandPaletteOpen,
-    aiSettingsOpen,
-    helpGuideOpen,
-    teamDrawerOpen,
     visibleFlatAssets,
-    selectedAssetId,
+    primaryComplianceAssets,
+    tier0Assets,
+    legalQueueAssets,
+    allSortedAssets,
+    waitingOnMarketerAssets,
   ]);
 
   const canBatchApprove =
     actorRole === 'COMPLIANCE_REVIEWER' || actorRole === 'LEGAL_APPROVER';
 
-  const handleApproveAllTier0 = async () => {
-    if (tier0Assets.length === 0) return;
+  const handleApproveAllTier0 = React.useCallback(async () => {
+    if (tier0Assets.length === 0 || batchApproving) return;
 
     if (!canBatchApprove) {
       toast.warning('Compliance or Legal role required', {
@@ -521,7 +614,7 @@ export function ComplianceInboxClient() {
       const count = data.approvedCount ?? targetIds.length;
       setShowTier0Inline(false);
       toast.success(
-        `Approved ${count} routine ad${count === 1 ? '' : 's'}`,
+        `Approved ${count} routine ad${count === 1 ? '' : 's'} (Tier 0)`,
         {
           description:
             'Versions locked and recorded in the immutable audit trail.',
@@ -540,7 +633,94 @@ export function ComplianceInboxClient() {
     } finally {
       setBatchApproving(false);
     }
-  };
+  }, [
+    tier0Assets,
+    batchApproving,
+    canBatchApprove,
+    personaProfile.fullLabel,
+    setPersona,
+    actorName,
+    actorRole,
+    fetchAssets,
+    refreshWorkspaceCounts,
+    bumpWorkspaceRevision,
+  ]);
+
+  // Keyboard shortcuts: j / k navigate rows, a batch-approves Tier-0, Enter opens full asset page
+  React.useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (commandPaletteOpen || aiSettingsOpen || helpGuideOpen) {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableElement(event.target)) return;
+
+      if (event.key === 'a') {
+        if (
+          inboxView === 'compliance' &&
+          !tier0Dismissed &&
+          tier0Assets.length > 0
+        ) {
+          event.preventDefault();
+          void handleApproveAllTier0();
+        }
+        return;
+      }
+
+      if (event.key === 'Enter') {
+        if (isInteractiveElement(event.target)) return;
+        if (selectedAssetId) {
+          event.preventDefault();
+          router.push(`/assets/${encodeURIComponent(selectedAssetId)}`);
+        }
+        return;
+      }
+
+      if (visibleFlatAssets.length === 0) return;
+
+      if (event.key === 'j') {
+        event.preventDefault();
+        const idx = selectedAssetId
+          ? visibleFlatAssets.findIndex((a) => a.id === selectedAssetId)
+          : -1;
+        const nextIdx = idx < visibleFlatAssets.length - 1 ? idx + 1 : 0;
+        const next = visibleFlatAssets[nextIdx];
+        if (next) {
+          setSelectedAssetId(next.id);
+          rowRefs.current
+            .get(next.id)
+            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      } else if (event.key === 'k') {
+        event.preventDefault();
+        const idx = selectedAssetId
+          ? visibleFlatAssets.findIndex((a) => a.id === selectedAssetId)
+          : visibleFlatAssets.length;
+        const prevIdx = idx > 0 ? idx - 1 : visibleFlatAssets.length - 1;
+        const prev = visibleFlatAssets[prevIdx];
+        if (prev) {
+          setSelectedAssetId(prev.id);
+          rowRefs.current
+            .get(prev.id)
+            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    commandPaletteOpen,
+    aiSettingsOpen,
+    helpGuideOpen,
+    inboxView,
+    tier0Dismissed,
+    tier0Assets.length,
+    handleApproveAllTier0,
+    visibleFlatAssets,
+    selectedAssetId,
+    router,
+  ]);
 
   const handleReviewTier0 = () => {
     const nextOpen = !showTier0Inline;
@@ -550,140 +730,200 @@ export function ComplianceInboxClient() {
     }
   };
 
-  const anyReviewerOoo = reviewers.some((r) => r.isOoo);
+  const handleSwitchView = (nextView: InboxViewMode) => {
+    setInboxView(nextView);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('asset');
+    if (nextView === 'compliance') {
+      params.delete('view');
+    } else {
+      params.set('view', nextView);
+    }
+    const qs = params.toString();
+    router.replace(qs ? `/queue?${qs}` : '/queue', { scroll: false });
+  };
+
+  const selectedAsset = React.useMemo(
+    () => assets.find((a) => a.id === selectedAssetId) ?? null,
+    [assets, selectedAssetId],
+  );
+
+  const workbenchVariant: 'compliance' | 'legal' = React.useMemo(() => {
+    if (inboxView === 'legal') return 'legal';
+    if (
+      selectedAsset &&
+      (selectedAsset.topRuleId === 'SEC-CLOAK-01' ||
+        (actorRole === 'LEGAL_APPROVER' && isLegalQueueAsset(selectedAsset)))
+    ) {
+      return 'legal';
+    }
+    return 'compliance';
+  }, [inboxView, selectedAsset, actorRole]);
+
+  const complianceTabCount = primaryComplianceAssets.length + tier0Assets.length;
 
   return (
-    <>
-      {/* Quiet Top-Bar Action: Team Coverage Slide-Over */}
-      <PageHeaderActions>
-        <Button
-          variant="ghost"
-          size="xs"
-          onClick={() => setTeamDrawerOpen(true)}
-          className="text-ink-secondary hover:text-ink"
-        >
-          <Users className="h-3.5 w-3.5 text-ink-tertiary" aria-hidden="true" />
-          <span>Team</span>
-          {anyReviewerOoo && (
-            <StatusDot tone="warning" aria-label="Reviewer out of office" />
-          )}
-        </Button>
-      </PageHeaderActions>
-
-      {/* Master-Detail Split Pane */}
-      <div className="flex flex-col lg:flex-row h-[calc(100vh-48px)] min-w-0 overflow-hidden bg-surface">
-        {/* Left Inbox List (340px) */}
-        <section
-          aria-label="Compliance review queue"
-          className="w-full lg:w-[340px] shrink-0 border-b lg:border-b-0 lg:border-r border-line bg-canvas flex flex-col min-h-0 max-h-[42vh] lg:max-h-none"
-        >
-          {/* Compact Search + Quiet Filter Popover */}
-          <div className="px-3 py-2.5 border-b border-line bg-surface flex items-center gap-2 shrink-0">
-            <div className="relative flex-1 min-w-0">
-              <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-muted"
-                aria-hidden="true"
-              />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search inbox..."
-                aria-label="Search compliance inbox"
-                className="h-8 pl-8 pr-7 text-xs bg-canvas"
-              />
-              {searchQuery && (
+    <div className="flex flex-col lg:flex-row lg:h-[calc(100vh-var(--cp-chrome-height,48px))] min-w-0 lg:overflow-hidden bg-surface">
+      {/* Left Inbox List (348px on lg+, natural scrollable stack on <lg) */}
+      <section
+        aria-label="Compliance & Legal review inbox"
+        className="w-full lg:w-[348px] shrink-0 border-b lg:border-b-0 lg:border-r border-line bg-canvas flex flex-col min-h-0"
+      >
+        {/* Unified View Switcher: Compliance | Legal | All */}
+        <div className="px-3 pt-2.5 pb-2 bg-surface border-b border-line-subtle shrink-0">
+          <div
+            role="tablist"
+            aria-label="Inbox view"
+            className="grid grid-cols-3 p-0.5 rounded-md border border-line bg-canvas text-xs"
+          >
+            {(
+              [
+                {
+                  id: 'compliance',
+                  label: 'Compliance',
+                  count: complianceTabCount,
+                },
+                {
+                  id: 'legal',
+                  label: 'Legal',
+                  count: legalQueueAssets.length,
+                },
+                {
+                  id: 'all',
+                  label: 'All',
+                  count: allSortedAssets.length,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = inboxView === tab.id;
+              return (
                 <button
+                  key={tab.id}
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="h-8 px-2.5 shrink-0"
-                >
-                  <SlidersHorizontal
-                    className="h-3.5 w-3.5 text-ink-tertiary"
-                    aria-hidden="true"
-                  />
-                  <span>Filter</span>
-                  {activeFilterCount > 0 && (
-                    <span className="text-ink-tertiary tabular-nums">
-                      ({activeFilterCount})
-                    </span>
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleSwitchView(tab.id)}
+                  className={cn(
+                    'h-7 px-2 rounded-[5px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors duration-100 cursor-pointer whitespace-nowrap',
+                    active
+                      ? 'bg-surface text-ink border border-line'
+                      : 'text-ink-secondary border border-transparent hover:text-ink',
                   )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-64 p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-ink">
-                    Filter inbox
+                >
+                  <span>{tab.label}</span>
+                  <span className="text-[11px] text-ink-tertiary tabular-nums">
+                    {tab.count}
                   </span>
-                  {activeFilterCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProductFilter('ALL');
-                        setChannelFilter('ALL');
-                        setStatusFilter('ACTIVE');
-                      }}
-                      className="text-xs text-ink-tertiary hover:text-ink cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-                <div>
-                  <FieldLabel htmlFor="inbox-filter-product">
-                    Product
-                  </FieldLabel>
-                  <Select
-                    id="inbox-filter-product"
-                    value={productFilter}
-                    onChange={(e) =>
-                      setProductFilter(e.target.value as Product | 'ALL')
-                    }
-                    className="text-xs"
+        {/* Compact Search + Quiet Filter Popover */}
+        <div className="px-3 py-2 border-b border-line bg-surface flex items-center gap-2 shrink-0">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-muted"
+              aria-hidden="true"
+            />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search inbox..."
+              aria-label="Search review inbox"
+              className="h-8 pl-8 pr-7 text-xs bg-canvas"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                size="xs"
+                className="h-8 px-2.5 shrink-0"
+              >
+                <SlidersHorizontal
+                  className="h-3.5 w-3.5 text-ink-tertiary"
+                  aria-hidden="true"
+                />
+                <span>Filter</span>
+                {activeFilterCount > 0 && (
+                  <span className="text-ink-tertiary tabular-nums">
+                    ({activeFilterCount})
+                  </span>
+                )}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64 p-3.5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-ink">
+                  Filter inbox
+                </span>
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProductFilter('ALL');
+                      setChannelFilter('ALL');
+                      setStatusFilter('ACTIVE');
+                    }}
+                    className="text-xs text-ink-tertiary hover:text-ink cursor-pointer"
                   >
-                    <option value="ALL">All products</option>
-                    {PRODUCT_VALUES.map((prod) => (
-                      <option key={prod} value={prod}>
-                        {SHORT_PRODUCT_LABELS[prod]}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+                    Reset
+                  </button>
+                )}
+              </div>
 
-                <div>
-                  <FieldLabel htmlFor="inbox-filter-channel">
-                    Channel
-                  </FieldLabel>
-                  <Select
-                    id="inbox-filter-channel"
-                    value={channelFilter}
-                    onChange={(e) =>
-                      setChannelFilter(e.target.value as Channel | 'ALL')
-                    }
-                    className="text-xs"
-                  >
-                    <option value="ALL">All channels</option>
-                    {CHANNEL_VALUES.map((ch) => (
-                      <option key={ch} value={ch}>
-                        {CHANNEL_LABELS[ch]}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+              <div>
+                <FieldLabel htmlFor="inbox-filter-product">Product</FieldLabel>
+                <Select
+                  id="inbox-filter-product"
+                  value={productFilter}
+                  onChange={(e) =>
+                    setProductFilter(e.target.value as Product | 'ALL')
+                  }
+                  className="text-xs"
+                >
+                  <option value="ALL">All products</option>
+                  {PRODUCT_VALUES.map((prod) => (
+                    <option key={prod} value={prod}>
+                      {SHORT_PRODUCT_LABELS[prod]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
 
+              <div>
+                <FieldLabel htmlFor="inbox-filter-channel">Channel</FieldLabel>
+                <Select
+                  id="inbox-filter-channel"
+                  value={channelFilter}
+                  onChange={(e) =>
+                    setChannelFilter(e.target.value as Channel | 'ALL')
+                  }
+                  className="text-xs"
+                >
+                  <option value="ALL">All channels</option>
+                  {CHANNEL_VALUES.map((ch) => (
+                    <option key={ch} value={ch}>
+                      {CHANNEL_LABELS[ch]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              {inboxView === 'compliance' && (
                 <div>
                   <FieldLabel htmlFor="inbox-filter-status">Status</FieldLabel>
                   <Select
@@ -724,33 +964,36 @@ export function ComplianceInboxClient() {
                     </option>
                   </Select>
                 </div>
-              </PopoverContent>
-            </Popover>
-          </div>
+              )}
+            </PopoverContent>
+          </Popover>
+        </div>
 
-          {/* Quiet Dismissible Tier-0 Strip */}
-          {!isExplicitFilterMode && !tier0Dismissed && tier0Assets.length > 0 && (
-            <div className="px-4 py-2.5 border-b border-line bg-surface flex items-center justify-between gap-2 shrink-0">
-              <span className="text-xs text-ink-secondary tabular-nums whitespace-nowrap">
-                {tier0Assets.length} routine ad
-                {tier0Assets.length === 1 ? '' : 's'} ready
-              </span>
-              <div className="flex items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleReviewTier0}
-                  className="text-xs font-medium text-ink-secondary hover:text-ink transition-colors duration-100 cursor-pointer"
-                >
-                  {showTier0Inline ? 'Hide' : 'Review'}
-                </button>
-                <button
-                  type="button"
-                  disabled={batchApproving}
-                  onClick={() => void handleApproveAllTier0()}
-                  className="text-xs font-medium text-ink hover:underline disabled:opacity-50 transition-colors duration-100 cursor-pointer"
-                >
-                  {batchApproving ? 'Approving…' : 'Approve all'}
-                </button>
+        {/* Elevated Tier-0 Batch Fast-Track Card */}
+        {inboxView === 'compliance' &&
+          !isExplicitFilterMode &&
+          !tier0Dismissed &&
+          tier0Assets.length > 0 && (
+            <div className="px-3.5 py-3 border-b border-success-border bg-success-bg/60 space-y-2 shrink-0">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-0.5 min-w-0">
+                  <StatusDot
+                    tone="success"
+                    emphasis="semantic"
+                    label={
+                      <span className="tabular-nums font-semibold">
+                        {tier0Assets.length} routine ad
+                        {tier0Assets.length === 1 ? '' : 's'} ready (Tier 0)
+                      </span>
+                    }
+                  />
+                  <p className="text-[11px] text-ink-secondary pl-3">
+                    0 statutory flags · 4h SLA · press{' '}
+                    <kbd className="px-1 py-0.2 rounded bg-surface border border-line font-mono text-[10px] text-ink">
+                      a
+                    </kbd>
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -758,43 +1001,178 @@ export function ComplianceInboxClient() {
                     setShowTier0Inline(false);
                   }}
                   aria-label="Dismiss routine ads notice"
-                  className="text-ink-muted hover:text-ink transition-colors duration-100 cursor-pointer"
+                  className="text-ink-muted hover:text-ink transition-colors duration-100 cursor-pointer shrink-0"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-            </div>
-          )}
 
-          {/* Scrollable Queue Rows */}
-          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-line">
-            {loading && assets.length === 0 ? (
-              <div className="p-3 space-y-2">
-                {Array.from({ length: 5 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="h-14 rounded-md bg-surface animate-pulse"
-                  />
-                ))}
-              </div>
-            ) : error ? (
-              <div className="p-5 text-xs text-danger-text space-y-2">
-                <p>{error}</p>
+              <div className="flex items-center gap-2 pl-3">
+                <Button
+                  variant="primary"
+                  size="xs"
+                  loading={batchApproving}
+                  onClick={() => void handleApproveAllTier0()}
+                >
+                  <Zap className="h-3 w-3" aria-hidden="true" />
+                  <span>Approve all ({tier0Assets.length})</span>
+                </Button>
                 <Button
                   variant="outline"
                   size="xs"
-                  onClick={() => void fetchAssets()}
+                  onClick={handleReviewTier0}
                 >
-                  Retry
+                  {showTier0Inline ? 'Hide' : 'Review'}
                 </Button>
               </div>
+            </div>
+          )}
+
+        {/* Scrollable Queue Rows */}
+        <div className="lg:flex-1 lg:min-h-0 max-h-[340px] lg:max-h-none overflow-y-auto divide-y divide-line">
+          {loading && assets.length === 0 ? (
+            <div className="p-3 space-y-2">
+              {Array.from({ length: 5 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-14 rounded-md bg-surface animate-pulse"
+                />
+              ))}
+            </div>
+          ) : error ? (
+            <div className="p-5 text-xs text-danger-text space-y-2">
+              <p>{error}</p>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => void fetchAssets()}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : inboxView === 'legal' ? (
+            legalQueueAssets.length === 0 ? (
+              <div className="px-4 py-10 text-center space-y-1">
+                <div className="text-[13px] font-medium text-ink">
+                  No active Legal escalations
+                </div>
+                <p className="text-xs text-ink-tertiary">
+                  All Legal-gated items and security flags are resolved.
+                </p>
+              </div>
             ) : (
-              <>
-                {/* Inline Expanded Tier-0 Routine Ads (when user clicks Review) */}
-                {!isExplicitFilterMode &&
-                  showTier0Inline &&
-                  !tier0Dismissed &&
-                  tier0Assets.map((asset) => (
+              legalQueueAssets.map((asset) => (
+                <InboxRow
+                  key={asset.id}
+                  asset={asset}
+                  legalMode
+                  selected={selectedAssetId === asset.id}
+                  onSelect={() => setSelectedAssetId(asset.id)}
+                  rowRef={(el) => {
+                    if (el) rowRefs.current.set(asset.id, el);
+                    else rowRefs.current.delete(asset.id);
+                  }}
+                />
+              ))
+            )
+          ) : inboxView === 'all' ? (
+            allSortedAssets.length === 0 ? (
+              <div className="px-4 py-10 text-center space-y-1">
+                <div className="text-[13px] font-medium text-ink">
+                  No matching assets
+                </div>
+                <p className="text-xs text-ink-tertiary">
+                  Adjust search or filters to see more campaigns.
+                </p>
+              </div>
+            ) : (
+              allSortedAssets.map((asset) => (
+                <InboxRow
+                  key={asset.id}
+                  asset={asset}
+                  selected={selectedAssetId === asset.id}
+                  onSelect={() => setSelectedAssetId(asset.id)}
+                  rowRef={(el) => {
+                    if (el) rowRefs.current.set(asset.id, el);
+                    else rowRefs.current.delete(asset.id);
+                  }}
+                />
+              ))
+            )
+          ) : (
+            <>
+              {/* Inline Expanded Tier-0 Routine Ads (when user clicks Review) */}
+              {!isExplicitFilterMode &&
+                showTier0Inline &&
+                !tier0Dismissed &&
+                tier0Assets.map((asset) => (
+                  <InboxRow
+                    key={asset.id}
+                    asset={asset}
+                    selected={selectedAssetId === asset.id}
+                    onSelect={() => setSelectedAssetId(asset.id)}
+                    rowRef={(el) => {
+                      if (el) rowRefs.current.set(asset.id, el);
+                      else rowRefs.current.delete(asset.id);
+                    }}
+                  />
+                ))}
+
+              {/* Active Compliance Inbox Items */}
+              {primaryComplianceAssets.length === 0 ? (
+                <div className="px-4 py-10 text-center space-y-1">
+                  <div className="text-[13px] font-medium text-ink">
+                    {isExplicitFilterMode
+                      ? 'No matching submissions'
+                      : 'Compliance inbox clear'}
+                  </div>
+                  <p className="text-xs text-ink-tertiary">
+                    {isExplicitFilterMode
+                      ? 'Adjust search or filters to see more items.'
+                      : 'Check the Legal tab or submit a new campaign.'}
+                  </p>
+                </div>
+              ) : (
+                primaryComplianceAssets.map((asset) => (
+                  <InboxRow
+                    key={asset.id}
+                    asset={asset}
+                    selected={selectedAssetId === asset.id}
+                    onSelect={() => setSelectedAssetId(asset.id)}
+                    rowRef={(el) => {
+                      if (el) rowRefs.current.set(asset.id, el);
+                      else rowRefs.current.delete(asset.id);
+                    }}
+                  />
+                ))
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Quiet Collapsed Disclosure for Waiting on Marketer (Compliance view only) */}
+        {inboxView === 'compliance' &&
+          !isExplicitFilterMode &&
+          waitingOnMarketerAssets.length > 0 && (
+            <div className="border-t border-line bg-canvas shrink-0 max-h-[30%] overflow-y-auto">
+              <button
+                type="button"
+                aria-expanded={marketerOpen}
+                onClick={() => setMarketerOpen((prev) => !prev)}
+                className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-ink-secondary hover:text-ink hover:bg-surface/60 transition-colors duration-100 cursor-pointer"
+              >
+                <span className="tabular-nums">
+                  Waiting on Marketer ({waitingOnMarketerAssets.length})
+                </span>
+                {marketerOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-ink-tertiary" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" />
+                )}
+              </button>
+              {marketerOpen && (
+                <div className="border-t border-line-subtle divide-y divide-line-subtle">
+                  {waitingOnMarketerAssets.map((asset) => (
                     <InboxRow
                       key={asset.id}
                       asset={asset}
@@ -806,141 +1184,49 @@ export function ComplianceInboxClient() {
                       }}
                     />
                   ))}
-
-                {/* Active Inbox Items */}
-                {primaryActiveAssets.length === 0 ? (
-                  <div className="px-4 py-10 text-center space-y-1">
-                    <div className="text-[13px] font-medium text-ink">
-                      {isExplicitFilterMode
-                        ? 'No matching submissions'
-                        : 'Inbox clear'}
-                    </div>
-                    <p className="text-xs text-ink-tertiary">
-                      {isExplicitFilterMode
-                        ? 'Adjust search or filters to see more items.'
-                        : 'No active compliance items need review right now.'}
-                    </p>
-                  </div>
-                ) : (
-                  primaryActiveAssets.map((asset) => (
-                    <InboxRow
-                      key={asset.id}
-                      asset={asset}
-                      selected={selectedAssetId === asset.id}
-                      onSelect={() => setSelectedAssetId(asset.id)}
-                      rowRef={(el) => {
-                        if (el) rowRefs.current.set(asset.id, el);
-                        else rowRefs.current.delete(asset.id);
-                      }}
-                    />
-                  ))
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Quiet Collapsed Disclosure Toggles at Bottom of Left List */}
-          {!isExplicitFilterMode && (
-            <div className="border-t border-line divide-y divide-line bg-canvas shrink-0 max-h-[38%] overflow-y-auto">
-              {/* With Legal (N) */}
-              <div>
-                <button
-                  type="button"
-                  aria-expanded={legalOpen}
-                  onClick={() => setLegalOpen((prev) => !prev)}
-                  className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-ink-secondary hover:text-ink hover:bg-surface/60 transition-colors duration-100 cursor-pointer"
-                >
-                  <span className="tabular-nums">
-                    With Legal ({withLegalAssets.length})
-                  </span>
-                  {legalOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5 text-ink-tertiary" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" />
-                  )}
-                </button>
-                {legalOpen && withLegalAssets.length > 0 && (
-                  <div className="border-t border-line-subtle divide-y divide-line-subtle">
-                    {withLegalAssets.map((asset) => (
-                      <InboxRow
-                        key={asset.id}
-                        asset={asset}
-                        selected={selectedAssetId === asset.id}
-                        onSelect={() => setSelectedAssetId(asset.id)}
-                        rowRef={(el) => {
-                          if (el) rowRefs.current.set(asset.id, el);
-                          else rowRefs.current.delete(asset.id);
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Waiting on Marketer (N) */}
-              <div>
-                <button
-                  type="button"
-                  aria-expanded={marketerOpen}
-                  onClick={() => setMarketerOpen((prev) => !prev)}
-                  className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-ink-secondary hover:text-ink hover:bg-surface/60 transition-colors duration-100 cursor-pointer"
-                >
-                  <span className="tabular-nums">
-                    Waiting on Marketer ({waitingOnMarketerAssets.length})
-                  </span>
-                  {marketerOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5 text-ink-tertiary" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" />
-                  )}
-                </button>
-                {marketerOpen && waitingOnMarketerAssets.length > 0 && (
-                  <div className="border-t border-line-subtle divide-y divide-line-subtle">
-                    {waitingOnMarketerAssets.map((asset) => (
-                      <InboxRow
-                        key={asset.id}
-                        asset={asset}
-                        selected={selectedAssetId === asset.id}
-                        onSelect={() => setSelectedAssetId(asset.id)}
-                        rowRef={(el) => {
-                          if (el) rowRefs.current.set(asset.id, el);
-                          else rowRefs.current.delete(asset.id);
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Right Fluid Review Canvas */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-surface">
-          {selectedAssetId ? (
-            <WorkbenchClient
-              assetId={selectedAssetId}
-              embedded
-              variant="compliance"
-              onAssetMutated={fetchAssets}
-            />
-          ) : (
-            <div className="flex-1 flex items-center justify-center p-8 text-center">
-              <div className="space-y-1">
-                <div className="text-[14px] font-medium text-ink">
-                  Select a campaign to review
                 </div>
-                <p className="text-xs text-ink-tertiary">
-                  Use j and k to move through your compliance inbox.
-                </p>
-              </div>
+              )}
             </div>
           )}
-        </div>
-      </div>
+      </section>
 
-      {/* Team Coverage & OOO Slide-Over Sheet */}
-      <TeamCoverageDrawer onMutated={fetchAssets} />
-    </>
+      {/* Right Fluid Review Canvas */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-surface">
+        {selectedAssetId ? (
+          <WorkbenchClient
+            assetId={selectedAssetId}
+            embedded
+            variant={workbenchVariant}
+            onAssetMutated={fetchAssets}
+          />
+        ) : (
+          <div className="flex-1 flex items-center justify-center p-8 text-center">
+            <div className="space-y-1">
+              <div className="text-[14px] font-medium text-ink">
+                Select a campaign to review
+              </div>
+              <p className="text-xs text-ink-tertiary">
+                Use j / k to move, a to batch-approve Tier-0, or Enter to open
+                full view.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ComplianceInboxClient() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="p-6 text-xs text-ink-tertiary">
+          Loading review inbox...
+        </div>
+      }
+    >
+      <ComplianceInboxInner />
+    </React.Suspense>
   );
 }

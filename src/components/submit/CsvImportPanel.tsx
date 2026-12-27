@@ -85,7 +85,6 @@ export interface CsvImportPanelProps {
 export function CsvImportPanel({ onSuccessClose }: CsvImportPanelProps) {
   const router = useRouter();
   const {
-    persona,
     actorName,
     actorRole,
     refreshWorkspaceCounts,
@@ -108,9 +107,8 @@ export function CsvImportPanel({ onSuccessClose }: CsvImportPanelProps) {
   const [error, setError] = React.useState<string | null>(null);
   const [expandedRow, setExpandedRow] = React.useState<number | null>(null);
 
-  const destinationRoute = persona === 'MARKETER' ? '/campaigns' : '/queue';
-  const destinationLabel =
-    persona === 'MARKETER' ? 'View My Campaigns' : 'Open Inbox';
+  const destinationRoute = '/queue';
+  const destinationLabel = 'Open Inbox';
 
   const runPreview = React.useCallback(async (text: string) => {
     const trimmed = text.trim();

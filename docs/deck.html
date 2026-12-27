@@ -1,0 +1,1698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClearPath Review — 10-Slide Architecture &amp; Product Deck</title>
+  <style>
+    :root {
+      --bg-canvas: #ffffff;
+      --bg-subtle: #fafafa;
+      --bg-muted: #f4f4f5;
+      --ink: #09090b;
+      --ink-secondary: #52525b;
+      --ink-tertiary: #71717a;
+      --line: #e4e4e7;
+      --line-strong: #d4d4d8;
+      --green: #15803d;
+      --green-bg: #f0fdf4;
+      --green-border: #bbf7d0;
+      --amber: #b45309;
+      --amber-bg: #fffbeb;
+      --amber-border: #fde68a;
+      --rose: #be123c;
+      --rose-bg: #fff1f2;
+      --rose-border: #fecdd3;
+      --blue: #1d4ed8;
+      --blue-bg: #eff6ff;
+      --blue-border: #bfdbfe;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    @page {
+      size: 1280px 720px;
+      margin: 0;
+    }
+
+    html, body {
+      font-family: var(--font-sans);
+      color: var(--ink);
+      background: #e4e4e7;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .deck {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 28px 0;
+      gap: 28px;
+    }
+
+    .slide {
+      width: 1280px;
+      height: 720px;
+      background: var(--bg-canvas);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      padding: 30px 48px 24px 48px;
+      page-break-after: always;
+      break-after: page;
+      box-shadow: 0 12px 36px rgba(9, 9, 11, 0.12);
+    }
+
+    .slide:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+
+    /* Slide Header & Footer Chrome */
+    .slide-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .brand-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      background: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .slide-section-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-tertiary);
+    }
+
+    .slide-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding-top: 18px;
+      padding-bottom: 12px;
+    }
+
+    .slide-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      font-size: 11px;
+      color: var(--ink-tertiary);
+      flex-shrink: 0;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: var(--bg-muted);
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      padding: 0.5px 4.5px;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* Typography */
+    h1 {
+      font-size: 35px;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    h2 {
+      font-size: 24px;
+      line-height: 1.16;
+      letter-spacing: -0.025em;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .lead {
+      font-size: 14px;
+      line-height: 1.48;
+      color: var(--ink-secondary);
+    }
+
+    .subhead {
+      font-size: 12.8px;
+      line-height: 1.42;
+      color: var(--ink-secondary);
+      margin-top: 4px;
+    }
+
+    /* Pills & Dots */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3.5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    .pill-green {
+      background: var(--green-bg);
+      border-color: var(--green-border);
+      color: var(--green);
+    }
+
+    .pill-amber {
+      background: var(--amber-bg);
+      border-color: var(--amber-border);
+      color: var(--amber);
+    }
+
+    .pill-rose {
+      background: var(--rose-bg);
+      border-color: var(--rose-border);
+      color: var(--rose);
+    }
+
+    .pill-blue {
+      background: var(--blue-bg);
+      border-color: var(--blue-border);
+      color: var(--blue);
+    }
+
+    .pill-dark {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #ffffff;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot-green { background: #16a34a; }
+    .dot-amber { background: #d97706; }
+    .dot-rose { background: #e11d48; }
+    .dot-blue { background: #2563eb; }
+    .dot-ink { background: var(--ink); }
+
+    /* Browser / App Screenshot Frame (16:10 uncropped, crisp flat hairline) */
+    .shot-frame {
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg-subtle);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .shot-bar {
+      height: 24px;
+      background: var(--bg-muted);
+      border-bottom: 1px solid var(--line);
+      padding: 0 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .shot-dots {
+      display: flex;
+      gap: 5px;
+    }
+
+    .shot-dots span {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #d4d4d8;
+    }
+
+    .shot-url {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-tertiary);
+    }
+
+    .shot-img-wrap {
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      overflow: hidden;
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .shot-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: top center;
+      display: block;
+    }
+
+    /* Cards & Layout Utilities */
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--bg-subtle);
+      padding: 12px 15px;
+    }
+
+    .card-white {
+      background: #ffffff;
+    }
+
+    .card-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 4px;
+    }
+
+    .card-copy {
+      font-size: 11.4px;
+      line-height: 1.44;
+      color: var(--ink-secondary);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+
+    .grid-3x2 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(2, 1fr);
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+      margin-top: 14px;
+    }
+
+    /* Slide 1 Hero */
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 432px 724px;
+      gap: 28px;
+      flex: 1;
+      min-height: 0;
+      align-items: center;
+    }
+
+    .hero-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 478px;
+    }
+
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .kpi-box {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 9px 10px;
+      background: var(--bg-subtle);
+    }
+
+    .kpi-val {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-lbl {
+      font-size: 10px;
+      color: var(--ink-tertiary);
+      margin-top: 2px;
+      line-height: 1.25;
+    }
+
+    /* Tables */
+    table.clean-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.6px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    table.clean-table th {
+      text-align: left;
+      background: var(--bg-muted);
+      color: var(--ink-tertiary);
+      font-weight: 600;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 8px 13px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    table.clean-table td {
+      padding: 8px 13px;
+      border-bottom: 1px solid var(--line);
+      color: var(--ink-secondary);
+      vertical-align: middle;
+      line-height: 1.38;
+    }
+
+    table.clean-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    table.clean-table td.strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    /* Slide 3 Decision Cards */
+    .decision-card {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #ffffff;
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 9px;
+    }
+
+    .dec-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 24px;
+    }
+
+    .dec-num {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--ink);
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .dec-title {
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--ink);
+      line-height: 1.28;
+    }
+
+    .dec-row {
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 11.1px;
+      line-height: 1.38;
+    }
+
+    .dec-rejected {
+      background: var(--bg-subtle);
+      border: 1px solid var(--line);
+      color: var(--ink-secondary);
+    }
+
+    .dec-payoff {
+      margin-top: auto;
+      background: var(--green-bg);
+      border: 1px solid var(--green-border);
+      color: #14532d;
+    }
+
+    .dec-label {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .dec-rejected .dec-label { color: var(--ink-tertiary); }
+    .dec-payoff .dec-label { color: var(--green); }
+
+    /* Slide 4 Architecture Diagram */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: 1fr 22px 1fr 22px 1.24fr 22px 1fr;
+      gap: 0;
+      align-items: stretch;
+      flex: 1;
+      min-height: 0;
+      margin-top: 14px;
+    }
+
+    .arch-col {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .arch-col.accent {
+      background: #ffffff;
+      border-color: var(--line-strong);
+    }
+
+    .arch-col-head {
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .arch-col-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+
+    .arch-col-tag {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--ink-tertiary);
+      text-transform: uppercase;
+    }
+
+    .arch-node {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #ffffff;
+      padding: 8px 10px;
+    }
+
+    .arch-node.green {
+      background: var(--green-bg);
+      border-color: var(--green-border);
+    }
+
+    .arch-node.rose {
+      background: var(--rose-bg);
+      border-color: var(--rose-border);
+    }
+
+    .arch-node.blue {
+      background: var(--blue-bg);
+      border-color: var(--blue-border);
+    }
+
+    .arch-node-title {
+      font-size: 11.4px;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 2px;
+    }
+
+    .arch-node-sub {
+      font-size: 10.4px;
+      line-height: 1.35;
+      color: var(--ink-secondary);
+    }
+
+    .arch-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .arch-bottom-bar {
+      margin-top: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg-muted);
+      padding: 9px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.2px;
+      color: var(--ink-secondary);
+      flex-shrink: 0;
+    }
+
+    /* Feature Split Layouts */
+    .split-60-40 {
+      display: grid;
+      grid-template-columns: 716px 1fr;
+      gap: 22px;
+      flex: 1;
+      min-height: 0;
+      margin-top: 14px;
+      align-items: center;
+    }
+
+    .split-58-42 {
+      display: grid;
+      grid-template-columns: 704px 1fr;
+      gap: 22px;
+      flex: 1;
+      min-height: 0;
+      margin-top: 14px;
+      align-items: center;
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    /* Slide 9 Triptych */
+    .triptych {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+      flex: 1;
+      min-height: 0;
+      margin-top: 16px;
+      align-items: start;
+    }
+
+    .trip-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+    }
+
+    .trip-shot {
+      width: 100%;
+      flex-shrink: 0;
+    }
+
+    /* Bullet lists */
+    .bullet-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8.5px;
+    }
+
+    .bullet-list li {
+      font-size: 12.2px;
+      line-height: 1.44;
+      color: var(--ink-secondary);
+      padding-left: 15px;
+      position: relative;
+    }
+
+    .bullet-list li::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--ink);
+      position: absolute;
+      left: 0;
+      top: 6px;
+    }
+
+    .bullet-list.muted li::before {
+      background: var(--ink-tertiary);
+    }
+
+    .bullet-list li strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    /* Slide 10 CTA */
+    .cta-banner {
+      margin-top: 14px;
+      background: var(--ink);
+      color: #ffffff;
+      border-radius: 10px;
+      padding: 15px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-shrink: 0;
+    }
+
+    .cta-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .cta-sub {
+      font-size: 11.5px;
+      color: #a1a1aa;
+      margin-top: 2px;
+    }
+
+    .cta-tags {
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .cta-chip {
+      font-family: var(--font-mono);
+      font-size: 10.8px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #fafafa;
+    }
+
+    @media print {
+      html, body {
+        width: 1280px;
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .deck {
+        display: block;
+        padding: 0;
+        margin: 0;
+        gap: 0;
+      }
+      .slide {
+        width: 1280px;
+        height: 720px;
+        max-height: 720px;
+        margin: 0;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        page-break-after: always;
+        break-after: page;
+      }
+      .slide:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="deck">
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 01: COVER & EXECUTIVE THESIS                                  -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="01">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">01 / 10 · Cover &amp; Executive Thesis</span>
+      </header>
+
+      <div class="slide-body">
+        <div class="hero-grid">
+          <div class="hero-left">
+            <div>
+              <div style="display:flex; gap:8px; margin-bottom:14px;">
+                <span class="pill pill-dark">Marketing Compliance OS</span>
+                <span class="pill">24-Hour Take-Home</span>
+              </div>
+              <h1>Multiplying compliance marketing throughput.</h1>
+              <p class="lead" style="margin-top:14px;">
+                <strong>ClearPath Financial</strong> markets Personal Loans, Credit Cards, and Mortgage Prequalification online and through affiliate partners—where <strong>Excel &amp; email reviews bottleneck growth</strong>.
+              </p>
+              <p class="lead" style="margin-top:10px; font-size:13.2px;">
+                ClearPath Review replaces manual trackers and inbox threads with shift-left pre-flight, risk-tiered triage, <code>v1→v2</code> delta diffs, atomic Rate-Card cascades, zero-login partner remediation, and prompt-injection-hardened hybrid AI.
+              </p>
+
+              <div class="kpi-row">
+                <div class="kpi-box">
+                  <div class="kpi-val">&lt;50ms</div>
+                  <div class="kpi-lbl">Shift-left pre-flight</div>
+                </div>
+                <div class="kpi-box">
+                  <div class="kpi-val">57/57</div>
+                  <div class="kpi-lbl">Unit + API tests</div>
+                </div>
+                <div class="kpi-box">
+                  <div class="kpi-val">5-Stage</div>
+                  <div class="kpi-lbl">Hardened Hybrid AI</div>
+                </div>
+                <div class="kpi-box">
+                  <div class="kpi-val">0-Login</div>
+                  <div class="kpi-lbl">Partner portal</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card" style="padding:11px 14px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                <div>
+                  <div style="font-size:12px; font-weight:600; color:var(--ink);">Designed for cold async evaluation</div>
+                  <div style="font-size:10.8px; color:var(--ink-tertiary); margin-top:2px;">Built-in 90s Tour · Per-session Turso isolation · 1-click Reset Demo</div>
+                </div>
+                <span class="pill pill-green"><span class="dot dot-green"></span>Ready Cold</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="shot-frame">
+            <div class="shot-bar">
+              <div class="shot-dots"><span></span><span></span><span></span></div>
+              <span class="shot-url">clearpath-review.vercel.app/queue?asset=CP-2026-003</span>
+              <span style="width:36px;"></span>
+            </div>
+            <div class="shot-img-wrap">
+              <img src="./slides/hero-inbox.png" alt="ClearPath Review Inbox and Delta Diff Workbench" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>ClearPath Financial, LLC · NMLS #194820 · Personal Loans · Credit Cards · Mortgage Prequalification · Affiliate Partners</span>
+        <span class="mono">01 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 02: DECODING THE PROMPT & REASONABLE ASSUMPTIONS              -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="02">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">02 / 10 · Prompt Fit &amp; Reasonable Assumptions</span>
+      </header>
+
+      <div class="slide-body" style="justify-content:space-between;">
+        <div>
+          <h2>Why Excel + email bottlenecks consumer finance growth</h2>
+          <p class="subhead">Starting directly from the prompt's constraints, we diagnosed the real operational drags and grounded ClearPath in accurate non-bank federal lending law.</p>
+        </div>
+
+        <div class="grid-2" style="margin-top:12px;">
+          <div class="card card-white" style="padding:12px 15px;">
+            <div class="card-title"><span class="dot dot-ink"></span>Original Prompt Constraints</div>
+            <div class="card-copy">
+              <strong>3 Online Products:</strong> Personal Loans, Credit Cards, Mortgage Prequalification.<br />
+              <strong>Multi-Channel + Affiliates:</strong> Owned Web, Paid Search, Paid Social, Email, SMS, and third-party affiliate publishers.<br />
+              <strong>Core Problem:</strong> Compliance marketing review via <strong>Excel &amp; email</strong> is directly bottlenecking company growth.
+            </div>
+          </div>
+
+          <div class="card" style="padding:12px 15px;">
+            <div class="card-title"><span class="dot dot-blue"></span>Explicit Reasonable Assumptions</div>
+            <div class="card-copy">
+              <strong>Non-Bank National Lender (<code>ClearPath Financial, LLC · NMLS #194820</code>):</strong> Subject to Reg Z (<code>12 CFR §§ 1026.16, 1026.24</code>), UDAAP, ECOA/FHA (<em>Equal Housing Opportunity</em>), Reg N MAP, RESPA § 8, FTC Endorsements, CAN-SPAM &amp; TCPA (<code>FCC 26-67</code>)—not bank FDIC/Reg G.<br />
+              <strong>Governance:</strong> Humans approve every revision; 25-month unified audit retention (Reg N/Z/B).
+            </div>
+          </div>
+        </div>
+
+        <table class="clean-table" style="margin-top:12px;">
+          <thead>
+            <tr>
+              <th style="width:24%;">Legacy Excel &amp; Email Bottleneck</th>
+              <th style="width:27%;">ClearPath Review Capability</th>
+              <th style="width:35%;">Compliance Throughput Multiplier</th>
+              <th style="width:14%;">Route</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Unstructured inbox threads &amp; stuck trackers</td>
+              <td class="strong">Shift-Left Pre-Flight + CSV/Email/URL</td>
+              <td>Catches errors in <code>&lt;50ms</code> before submission; migrates legacy trackers in 1 click</td>
+              <td class="mono">/submit</td>
+            </tr>
+            <tr>
+              <td>FIFO spreadsheet queues stall clean ads</td>
+              <td class="strong">Risk-Tiered Inbox + Tier-0 Batch Approve</td>
+              <td>Clears compliant APR-only routine ads in 1 click; routes high-risk items to Legal</td>
+              <td class="mono">/queue</td>
+            </tr>
+            <tr>
+              <td>Re-reading full pages on every <code>v2</code> edit</td>
+              <td class="strong">Paragraph-Level <code>v1→v2</code> Delta Diff</td>
+              <td>Collapses unchanged copy behind <em>Verified in v1</em>; surfaces only modified sentences</td>
+              <td class="mono">/queue · Changes</td>
+            </tr>
+            <tr>
+              <td>Manual Cmd+F hunts after every APR change</td>
+              <td class="strong">Living Rate-Card Blast Radius Cascade</td>
+              <td>Atomically flags stale owned + affiliate assets (4h SLA) &amp; amortizes disclosures</td>
+              <td class="mono">/policy?tab=rates</td>
+            </tr>
+            <tr>
+              <td>Blind post-approval affiliate rate/HTML drift</td>
+              <td class="strong">Pinned-IP Re-Scan + Scoped Partner Portal</td>
+              <td>Quarantines hidden fees/IPI, drafts takedowns, and closes drift on clean partner fix</td>
+              <td class="mono">/affiliates · /partner</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="slide-footer">
+        <span>Prompt Alignment · Non-Bank Federal Regulatory Baseline · 5 Core Throughput Multipliers</span>
+        <span class="mono">02 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 03: KEY DESIGN CHOICES & TRADE-OFFS                           -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="03">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">03 / 10 · Key Design Choices &amp; Trade-Offs</span>
+      </header>
+
+      <div class="slide-body">
+        <div>
+          <h2>Why we built it this way: six deliberate architectural bets</h2>
+          <p class="subhead">Every subsystem was chosen to maximize compliance reviewer throughput, statutory reliability, and zero-friction async evaluation.</p>
+        </div>
+
+        <div class="grid-3x2">
+          <div class="decision-card">
+            <div class="dec-head">
+              <span class="dec-num">01</span>
+              <div class="dec-title">Deterministic-First + Grounded Hybrid AI</div>
+            </div>
+            <div class="dec-row dec-rejected">
+              <span class="dec-label">Alternative Rejected</span>
+              LLM-only prompt wrapper: high latency on keystrokes, hallucinated CFR citations, and vulnerable to prompt injection.
+            </div>
+            <div class="dec-row dec-payoff">
+              <span class="dec-label">Payoff</span>
+              Instant <code>&lt;50ms</code> pre-flight for 20 statutory &amp; math hard-stops; spotlighted LLM on submit catches nuanced/paraphrased UDAAP &amp; ECOA.
+            </div>
+          </div>
+
+          <div class="decision-card">
+            <div class="dec-head">
+              <span class="dec-num">02</span>
+              <div class="dec-title">Risk-Tiered Routing + Reg Z Anti-False-Positive</div>
+            </div>
+            <div class="dec-row dec-rejected">
+              <span class="dec-label">Alternative Rejected</span>
+              Flat FIFO queue or naive keyword linter flagging every percentage sign across both loans and credit cards.
+            </div>
+            <div class="dec-row dec-payoff">
+              <span class="dec-label">Payoff</span>
+              Distinguishes closed-end APR-only safe copy (<code>§ 1026.24(d)(1)</code> → Tier-0 1-click batch) from open-end <code>$0 annual fee</code> triggers (<code>§ 1026.16(b)(1)</code>).
+            </div>
+          </div>
+
+          <div class="decision-card">
+            <div class="dec-head">
+              <span class="dec-num">03</span>
+              <div class="dec-title">Living Rate-Card Source of Truth + Cascade</div>
+            </div>
+            <div class="dec-row dec-rejected">
+              <span class="dec-label">Alternative Rejected</span>
+              Static copy linter with hardcoded APRs and disconnected disclosure snippets that go stale after every pricing change.
+            </div>
+            <div class="dec-row dec-payoff">
+              <span class="dec-label">Payoff</span>
+              One atomic APR update flags every impacted owned &amp; affiliate asset (4h SLA) and auto-amortizes disclosures &amp; fix templates.
+            </div>
+          </div>
+
+          <div class="decision-card">
+            <div class="dec-head">
+              <span class="dec-num">04</span>
+              <div class="dec-title">Zero-Trust Scoped <code>/partner/[token]</code> Links</div>
+            </div>
+            <div class="dec-row dec-rejected">
+              <span class="dec-label">Alternative Rejected</span>
+              Requiring external affiliate editors to register accounts/SSO or reply to compliance emails with Word attachments.
+            </div>
+            <div class="dec-row dec-payoff">
+              <span class="dec-label">Payoff</span>
+              External publishers open a scoped link with hidden HTML stripped, live rate sync, and self-service fix submission that closes drift.
+            </div>
+          </div>
+
+          <div class="decision-card">
+            <div class="dec-head">
+              <span class="dec-num">05</span>
+              <div class="dec-title">Unified 5-Item Workspace + <code>Acting as:</code> Pill</div>
+            </div>
+            <div class="dec-row dec-rejected">
+              <span class="dec-label">Alternative Rejected</span>
+              4 siloed role apps hiding intake/affiliates behind a profile menu, plus redundant Kanban/certificate/OAuth-PKCE bloat.
+            </div>
+            <div class="dec-row dec-payoff">
+              <span class="dec-label">Payoff</span>
+              Every flagship workflow is 1 click from cold load, backed by an explicit role switcher and built-in 90s self-guided Tour bar.
+            </div>
+          </div>
+
+          <div class="decision-card">
+            <div class="dec-head">
+              <span class="dec-num">06</span>
+              <div class="dec-title">Atomic Per-Session Turso Workspaces</div>
+            </div>
+            <div class="dec-row dec-rejected">
+              <span class="dec-label">Alternative Rejected</span>
+              Single shared mutable demo database where simultaneous evaluators overwrite each other's rate cascades and approvals.
+            </div>
+            <div class="dec-row dec-payoff">
+              <span class="dec-label">Payoff</span>
+              UUID cookie (<code>cp_ws_id</code>) scopes all 12 tables via single-tx seeding + bulk hash-chained audit bootstrap and 1-click Reset Demo.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>Design Discipline · Deliberate Trade-Offs Optimized for Throughput, Precision &amp; Cold Evaluation</span>
+        <span class="mono">03 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 04: SYSTEM ARCHITECTURE                                       -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="04">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">04 / 10 · System Architecture</span>
+      </header>
+
+      <div class="slide-body">
+        <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px;">
+          <div>
+            <h2>End-to-end stack, hardened pipeline &amp; multi-tenant isolation</h2>
+            <p class="subhead">Next.js 15 App Router + Drizzle ORM + Turso/libSQL with strict server-side validation, pinned-IP SSRF defense, and 5-stage analysis invariants.</p>
+          </div>
+          <span class="pill">29 Hardened API Routes · 12 Composite-PK Tables</span>
+        </div>
+
+        <div class="arch-grid">
+          <!-- Column 1: Intake -->
+          <div class="arch-col">
+            <div class="arch-col-head">
+              <span class="arch-col-title">1. Intake Channels</span>
+              <span class="arch-col-tag">Multi-Format</span>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Pre-Flight Drafting Studio</div>
+              <div class="arch-node-sub">Debounced <code>&lt;50ms</code> checks + channel previews (Web, Search, Social, Email, SMS)</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Legacy Excel CSV Importer</div>
+              <div class="arch-node-sub">PapaParse alias normalization; hard <code>100-row</code> / <code>250 KB</code> cap</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Forwarded Email Parser</div>
+              <div class="arch-node-sub">Extracts sender, product, channel, launch date &amp; copy block</div>
+            </div>
+            <div class="arch-node blue">
+              <div class="arch-node-title">Pinned-IP Live URL Scanner</div>
+              <div class="arch-node-sub"><code>node:http/https</code> IP pinning, TLS SNI, <code>&le;3</code> hops, <code>512 KB</code> cap</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Zero-Trust Partner Portal</div>
+              <div class="arch-node-sub">Scoped <code>/partner/[token]</code> clean copy resubmission</div>
+            </div>
+          </div>
+
+          <div class="arch-arrow">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 10H16M16 10L11.5 5.5M16 10L11.5 14.5" stroke="#71717a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+
+          <!-- Column 2: API Layer -->
+          <div class="arch-col">
+            <div class="arch-col-head">
+              <span class="arch-col-title">2. API &amp; Policy Layer</span>
+              <span class="arch-col-tag">Next.js 15</span>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Strict Zod Input Contracts</div>
+              <div class="arch-node-sub"><code>100k</code> char content caps, typed enums, <code>maxDuration=30</code> Fluid Compute</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">State Machine &amp; Friction Gate</div>
+              <div class="arch-node-sub">Role transitions, 15/25/40-char override notes, <code>HTTP 403</code> non-waivable locks</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">ReDoS Custom-Rule Guard</div>
+              <div class="arch-node-sub"><code>isSafeRegexPattern()</code> blocks nested quantifiers &amp; patterns <code>&gt;200</code> chars</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Atomic Sequence &amp; Cascade</div>
+              <div class="arch-node-sub">Transactional <code>CP-YYYY-NNN</code> allocation + live disclosure interpolation</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Delta Diff &amp; Precedent API</div>
+              <div class="arch-node-sub">Paragraph/word diffs + approved wording similarity matcher</div>
+            </div>
+          </div>
+
+          <div class="arch-arrow">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 10H16M16 10L11.5 5.5M16 10L11.5 14.5" stroke="#71717a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+
+          <!-- Column 3: 5-Stage Engine -->
+          <div class="arch-col accent">
+            <div class="arch-col-head">
+              <span class="arch-col-title">3. 5-Stage Hardened Engine</span>
+              <span class="arch-col-tag">PromptArmor</span>
+            </div>
+            <div class="arch-node rose">
+              <div class="arch-node-title">Stage 1 · Dual-Channel Quarantine</div>
+              <div class="arch-node-sub">Cheerio DOM + <code>&lt;style&gt;</code> CSS + WCAG contrast + homoglyphs → <code>SEC-CLOAK-01</code></div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Stage 2 · 20 Rules + Rate-Card Math</div>
+              <div class="arch-node-sub">Reg Z/N, UDAAP, ECOA, FCRA, RESPA § 8, FTC, TCPA &amp; amortization drift</div>
+            </div>
+            <div class="arch-node blue">
+              <div class="arch-node-title">Stage 3 · XML-Spotlighted LLM</div>
+              <div class="arch-node-sub"><code>&lt;UNTRUSTED_COPY_${nonce}&gt;</code> · Gemini 2.5 Flash · tools=0 · temp=0</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Stage 4 · Closed Allowlist + Grounding</div>
+              <div class="arch-node-sub">20 DB rule IDs only; DB citations only; quotes verified <code>&ge;0.88</code> or dropped</div>
+            </div>
+            <div class="arch-node green">
+              <div class="arch-node-title">Stage 5 · Deterministic Dominance</div>
+              <div class="arch-node-sub">Hard-stops &amp; risk floors (95/75) immutable; fail-closed fallback on error</div>
+            </div>
+          </div>
+
+          <div class="arch-arrow">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 10H16M16 10L11.5 5.5M16 10L11.5 14.5" stroke="#71717a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+
+          <!-- Column 4: Storage & Security -->
+          <div class="arch-col">
+            <div class="arch-col-head">
+              <span class="arch-col-title">4. Storage &amp; Audit</span>
+              <span class="arch-col-tag">Turso / libSQL</span>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Atomic Session Isolation</div>
+              <div class="arch-node-sub"><code>(workspace_id, id)</code> composite PKs via <code>cp_ws_id</code>; single-tx seeding</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Immutable <code>asset_versions</code></div>
+              <div class="arch-node-sub">Every revision hashed (<code>content_sha256</code>) w/ rate-card &amp; telemetry snapshots</div>
+            </div>
+            <div class="arch-node green">
+              <div class="arch-node-title">SHA-256 Hash-Chained Ledger</div>
+              <div class="arch-node-sub">Append-only <code>prev_hash → event_hash</code>; 25-mo retention; read-only JSON export</div>
+            </div>
+            <div class="arch-node">
+              <div class="arch-node-title">Encrypted BYOK Cookie</div>
+              <div class="arch-node-sub">Optional session key sealed in AES-256-GCM <code>HttpOnly</code> cookie; never in DB</div>
+            </div>
+            <div class="arch-node blue">
+              <div class="arch-node-title">Live Telemetry &amp; Audit Export</div>
+              <div class="arch-node-sub">DB-computed TAT/SLA/First-Pass KPIs + read-only JSON examiner packet</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="arch-bottom-bar">
+          <span><strong>Runtime:</strong> Next.js 15 App Router · TypeScript Strict · Drizzle ORM · Turso / SQLite · Vitest (57/57)</span>
+          <span class="mono">Zero External Setup · 1-Click Reset Demo · Fail-Closed Safety</span>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>System Architecture · Defense-in-Depth Intake, API Governance, Hybrid Engine &amp; Isolated Persistence</span>
+        <span class="mono">04 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 05: FEATURE 1 — SHIFT-LEFT INTAKE & LEGACY MIGRATION          -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="05">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">05 / 10 · Feature 1 · Shift-Left Intake</span>
+      </header>
+
+      <div class="slide-body">
+        <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px;">
+          <div>
+            <h2>Eliminating bad copy early without disrupting Day-1 workflows</h2>
+            <p class="subhead">Marketers catch missing disclosures while typing, migrate existing Excel trackers and forwarded emails in seconds, and trigger live Hybrid AI on submit.</p>
+          </div>
+          <span class="pill pill-blue"><span class="dot dot-blue"></span>&lt;50ms Typing · Full Hybrid AI on Submit</span>
+        </div>
+
+        <div class="split-60-40">
+          <div class="shot-frame">
+            <div class="shot-bar">
+              <div class="shot-dots"><span></span><span></span><span></span></div>
+              <span class="shot-url">clearpath-review.vercel.app/submit</span>
+              <span style="width:36px;"></span>
+            </div>
+            <div class="shot-img-wrap">
+              <img src="./slides/02-preflight-studio.png" alt="Pre-Flight Drafting Studio with Live Findings and Revision Banner" />
+            </div>
+          </div>
+
+          <div class="stack" style="justify-content:space-between;">
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-green"></span>&lt;50ms Live Pre-Flight + Coaching Guard</div>
+              <div class="card-copy">
+                Deterministic rules flag missing Reg Z, MAP, NMLS, and UDAAP disclosures as marketers draft—with 1-click live disclosure insertion and a shared <code>isDirectCopyReplacement()</code> guard preventing instructions from corrupting ad copy.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-amber"></span>Zero-Friction Excel, Email &amp; Live URL Migration</div>
+              <div class="card-copy">
+                <code>Import ▾</code> bridges legacy ops immediately: <strong>CSV Tracker Import</strong> normalizes messy 5-row spreadsheets; <strong>Forwarded Email</strong> structures inbox threads; <strong>Scan Live URL</strong> pulls external web or partner pages through our pinned-IP SSRF guard.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-rose"></span>1-Click Needs Revision Loop</div>
+              <div class="card-copy">
+                Owned campaigns awaiting marketer edits (<code>CP-2026-008</code>) appear directly in a top banner (<strong>Load into Studio</strong>) alongside reviewer notes, eliminating lost email revision threads.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-blue"></span>Off-Script Hybrid AI Semantic Audit on Submit</div>
+              <div class="card-copy">
+                Clicking <strong>Submit for review</strong> executes Stage 3+4 grounded LLM review (<code>analysisMode: 'full'</code>), catching subtle paraphrased UDAAP/ECOA claims outside literal regex patterns and persisting <code>AI Semantic</code> findings.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>Shift-Left Intake · Pre-Flight Studio · CSV / Email / Live URL Migration · Off-Script Hybrid AI</span>
+        <span class="mono">05 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 06: FEATURE 2 — RISK-TIERED INBOX, TIER-0 BATCH & DELTA DIFF  -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="06">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">06 / 10 · Feature 2 · Triage &amp; Delta Diff</span>
+      </header>
+
+      <div class="slide-body">
+        <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px;">
+          <div>
+            <h2>Spending reviewer minutes only on real risk</h2>
+            <p class="subhead">Unified Master-Detail triage replaces FIFO spreadsheets with 1-click Tier-0 batch clearance, paragraph-level delta diffs, and keyboard velocity.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-shrink:0;">
+            <span class="pill pill-green"><span class="dot dot-green"></span>Tier-0 Batch Fast-Track</span>
+            <span class="pill mono">j · k · a · Enter</span>
+          </div>
+        </div>
+
+        <div class="split-60-40">
+          <div class="shot-frame">
+            <div class="shot-bar">
+              <div class="shot-dots"><span></span><span></span><span></span></div>
+              <span class="shot-url">clearpath-review.vercel.app/queue?asset=CP-2026-003</span>
+              <span style="width:36px;"></span>
+            </div>
+            <div class="shot-img-wrap">
+              <img src="./slides/hero-inbox.png" alt="Unified Compliance Inbox showing Tier-0 Fast-Track and CP-2026-003 v1 to v2 Delta Diff" />
+            </div>
+          </div>
+
+          <div class="stack" style="justify-content:space-between;">
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-green"></span>1-Click Tier-0 Batch Fast-Track (Reg Z Precision)</div>
+              <div class="card-copy">
+                Green fast-track card clears clean routine ads (<code>Approve all (2)</code> or press <code>a</code>). Closed-end APR-only search ads (<code>CP-2026-001</code>) pass with zero false positives, while open-end <code>$0 annual fee</code> cards (<code>CP-2026-002</code>) escalate cleanly.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-blue"></span><code>v1→v2</code> Paragraph Delta Diff (<code>CP-2026-003</code>)</div>
+              <div class="card-copy">
+                Unchanged paragraphs collapse behind <strong>Verified in v1</strong>; summary cards separate <strong>Auto-resolved (4)</strong> from <strong>Remaining open (1)</strong> so analysts review only newly edited text instead of re-reading full landing pages.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-amber"></span>Coaching-Safe Redlines &amp; Precedent Memory</div>
+              <div class="card-copy">
+                Inline span highlights link findings to exact copy quotes; sticky draft bar preserves edits across scroll; Precedent Memory surfaces approved sibling copy across all 3 products for 1-click wording reuse.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="dot dot-ink"></span>Unified Views + Keyboard Ergonomics</div>
+              <div class="card-copy">
+                Inline <code>Compliance | Legal | All</code> tabs eliminate role-silo hunting; <code>j</code>/<code>k</code> step queues, <code>a</code> batch-approves Tier-0, <code>Enter</code> opens full workbench, and <code>⌘K</code> jumps to any campaign.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>Reviewer Velocity · Risk-Tiered Triage · Reg Z Anti-False-Positive · v1→v2 Delta Diff · Precedents</span>
+        <span class="mono">06 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 07: FEATURE 3 — LIVING RATE-CARD BLAST RADIUS CASCADE         -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="07">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">07 / 10 · Feature 3 · Living Rate-Card Cascade</span>
+      </header>
+
+      <div class="slide-body">
+        <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px;">
+          <div>
+            <h2>Turning a 2-day rate-change spreadsheet audit into one atomic click</h2>
+            <p class="subhead">One Live Rate Card update previews impacted assets, flags stale placements (4h SLA), and recalculates disclosures.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-shrink:0;">
+            <span class="pill pill-amber mono">7.49% → 7.99% APR</span>
+            <span class="pill pill-blue mono">$400.66 → $405.43/mo</span>
+          </div>
+        </div>
+
+        <div class="split-60-40">
+          <div class="shot-frame">
+            <div class="shot-bar">
+              <div class="shot-dots"><span></span><span></span><span></span></div>
+              <span class="shot-url">clearpath-review.vercel.app/policy?tab=rates</span>
+              <span style="width:36px;"></span>
+            </div>
+            <div class="shot-img-wrap">
+              <img src="./slides/03-rate-cascade.png" alt="Living Rate-Card Blast Radius Modal Previewing 6 Impacted Placements" />
+            </div>
+          </div>
+
+          <div class="stack" style="justify-content:space-between;">
+            <div class="card card-white">
+              <div class="card-title"><span class="mono" style="color:var(--amber);">01</span>Dry-Run Blast Radius Preview</div>
+              <div class="card-copy">
+                Clicking <strong>Set floor to 7.99%</strong> instantly scans all live owned and affiliate placements—catching stale APR ranges, downward single-APR drops, and representative monthly payment math drift (<code>&gt;$0.50</code>) before committing.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="mono" style="color:var(--rose);">02</span>Atomic <code>STALE_RATE_DRIFT</code> Cascade (4h SLA)</div>
+              <div class="card-copy">
+                Publishing commits one DB transaction incrementing <code>RC-PL-FIXED</code> (<code>v4→v5</code>), flipping all 6 impacted owned &amp; affiliate assets to <strong>Stale Rate Drift</strong> with <code>RATE-DRIFT-01</code> (risk floor 75), updating partner health scores, and drafting partner notices.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="mono" style="color:var(--green);">03</span>Live Reg Z Amortization &amp; Disclosure Sync</div>
+              <div class="card-copy">
+                <code>computeAmortizedMonthlyPayment()</code> recalculates <code>$400.66 → $405.43/mo</code> dynamically across the Disclosure Library, Workbench insertions, rule fix templates, and Partner Portals—while leaving non-rate statutory text verbatim.
+              </div>
+            </div>
+
+            <div class="card" style="background:var(--amber-bg); border-color:var(--amber-border); padding:10px 14px;">
+              <div style="font-size:11.3px; color:var(--amber); font-weight:600;">
+                Enforces Reg Z “Actually Available Terms” (<code>12 CFR § 1026.24(a)</code>) continuously across owned pages and affiliates in &lt;1 second.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>Living Rate Card · Atomic Blast Radius Cascade · Live Reg Z Amortization · 4-Hour Drift SLA</span>
+        <span class="mono">07 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 08: FEATURE 4 & SECURITY — HARDENED HYBRID AI (PROMPTARMOR)   -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="08">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">08 / 10 · Feature 4 · PromptArmor AI Defense</span>
+      </header>
+
+      <div class="slide-body">
+        <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px;">
+          <div>
+            <h2>Neutralizing hidden fees &amp; indirect prompt injection in affiliate copy</h2>
+            <p class="subhead">Untrusted affiliate HTML is both an FTC concealment violation and an AI bypass vector—ClearPath neutralizes both.</p>
+          </div>
+          <span class="pill pill-rose"><span class="dot dot-rose"></span>SEC-CLOAK-01 · Risk Floor 95 · Non-Waivable</span>
+        </div>
+
+        <div class="split-58-42">
+          <div class="shot-frame">
+            <div class="shot-bar">
+              <div class="shot-dots"><span></span><span></span><span></span></div>
+              <span class="shot-url">clearpath-review.vercel.app/queue?asset=CP-2026-004&amp;view=legal</span>
+              <span style="width:36px;"></span>
+            </div>
+            <div class="shot-img-wrap">
+              <img src="./slides/04-security-trace.png" alt="4-Stage Security Pipeline Trace on FastLoansReview.io with Legal Rejection Gate" />
+            </div>
+          </div>
+
+          <div class="stack" style="justify-content:space-between;">
+            <div class="card card-white">
+              <div class="card-title"><span class="pill pill-rose mono" style="padding:1px 7px; font-size:9.8px;">STAGE 1</span>DOM, <code>&lt;style&gt;</code>, Contrast &amp; Homoglyph Quarantine</div>
+              <div class="card-copy">
+                Parses <code>&lt;style&gt;</code> classes &amp; inline CSS (<code>6px/#f9f9f9</code>, <code>display:none</code>, WCAG contrast vs. inherited backgrounds), <code>.sr-only</code> compliance text, HTML override comments, invisible Unicode, &amp; Cyrillic/Greek homoglyphs (<code>UNICODE_CONFUSABLE</code>).
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="pill pill-blue mono" style="padding:1px 7px; font-size:9.8px;">STAGE 2–3</span>64-Bit Random XML Spotlighting (Tool-Less LLM)</div>
+              <div class="card-copy">
+                Sanitized visible-only copy enters a read-only, zero-tool, <code>temp=0</code> LLM inside per-request <code>&lt;UNTRUSTED_COPY_${nonce}&gt;</code> tags—blocking delimiter escapes and tool execution.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="pill pill-amber mono" style="padding:1px 7px; font-size:9.8px;">STAGE 4</span>Closed 20-Rule Allowlist &amp; <code>&ge;0.88</code> Quote Grounding</div>
+              <div class="card-copy">
+                Outputs must match active DB rule IDs, attach DB statutory citations only, and pass verbatim/fuzzy quote-offset verification (<code>&ge;0.88</code>) or are dropped automatically.
+              </div>
+            </div>
+
+            <div class="card card-white">
+              <div class="card-title"><span class="pill pill-green mono" style="padding:1px 7px; font-size:9.8px;">STAGE 5</span>Deterministic Dominance + Pinned-IP SSRF</div>
+              <div class="card-copy">
+                LLM can never suppress <code>SEC-CLOAK-01</code> or lower Risk Floor <code>95</code>. Legal sees <strong>Reject &amp; Issue Takedown</strong>; waivers &amp; rule-disabling return <code>HTTP 403</code>. External scans pin resolved IPs directly (zero DNS-rebinding TOCTOU).
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>PromptArmor Defense · Dual-Channel Quarantine · Spotlighting · Grounding · Deterministic Dominance · Pinned-IP SSRF</span>
+        <span class="mono">08 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 09: FEATURE 5 — CLOSED AFFILIATE LOOP & EXAMINER AUDIT        -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="09">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">09 / 10 · Feature 5 · Affiliate Loop &amp; Audit</span>
+      </header>
+
+      <div class="slide-body">
+        <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px;">
+          <div>
+            <h2>From drift alert to self-service partner fix &amp; verified ledger</h2>
+            <p class="subhead">Detect external affiliate drift, remediate without login friction, auto-close alerts on clean resubmission, and export examiner-ready proof in one click.</p>
+          </div>
+          <span class="pill pill-green"><span class="dot dot-green"></span>25-Month Unified Federal Retention</span>
+        </div>
+
+        <div class="triptych">
+          <div class="trip-col">
+            <div class="shot-frame trip-shot">
+              <div class="shot-bar">
+                <div class="shot-dots"><span></span><span></span><span></span></div>
+                <span class="shot-url">/affiliates?partner=AFF-RATEPULSE</span>
+                <span style="width:20px;"></span>
+              </div>
+              <div class="shot-img-wrap">
+                <img src="./slides/05-affiliates-drift.png" alt="Affiliate Drift Inspector showing RatePulse Financial 5.49% APR Drift" />
+              </div>
+            </div>
+            <div class="card card-white" style="flex:1;">
+              <div class="card-title"><span class="dot dot-rose"></span>1. Live Affiliate Drift Monitor</div>
+              <div class="card-copy">
+                Pinned-IP URL re-scans flag stale APRs (<code>5.49%</code> vs <code>7.49%</code>), RESPA § 8 steering, and cloaked HTML—updating partner health (<code>0–100</code>) and drafting 4-hour takedown notices with clean external URLs.
+              </div>
+            </div>
+          </div>
+
+          <div class="trip-col">
+            <div class="shot-frame trip-shot">
+              <div class="shot-bar">
+                <div class="shot-dots"><span></span><span></span><span></span></div>
+                <span class="shot-url">/partner/tok_fastloans_demo</span>
+                <span style="width:20px;"></span>
+              </div>
+              <div class="shot-img-wrap">
+                <img src="./slides/06-partner-portal.png" alt="Zero-Trust Scoped Partner Remediation Portal with Hidden HTML Stripped" />
+              </div>
+            </div>
+            <div class="card card-white" style="flex:1;">
+              <div class="card-title"><span class="dot dot-blue"></span>2. Zero-Trust Partner Portal</div>
+              <div class="card-copy">
+                Scoped token link auto-strips concealed HTML/override comments so editors fix clean visible copy with coaching-safe guidance. Clean resubmit resolves open drift alerts and passes live re-scan (<code>0 → 100</code> recovery).
+              </div>
+            </div>
+          </div>
+
+          <div class="trip-col">
+            <div class="shot-frame trip-shot">
+              <div class="shot-bar">
+                <div class="shot-dots"><span></span><span></span><span></span></div>
+                <span class="shot-url">/analytics?tab=audit</span>
+                <span style="width:20px;"></span>
+              </div>
+              <div class="shot-img-wrap">
+                <img src="./slides/07-analytics-audit.png" alt="Throughput Scorecard and SHA-256 Verified Audit Ledger" />
+              </div>
+            </div>
+            <div class="card card-white" style="flex:1;">
+              <div class="card-title"><span class="dot dot-green"></span>3. Verified SHA-256 Audit Ledger</div>
+              <div class="card-copy">
+                Live DB throughput KPIs paired with a tamper-evident SHA-256 hash chain covering Reg N (24m), Reg Z (2y), and Reg B (25m)—with live chain verification and 1-click read-only JSON Examiner Export.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>Closed-Loop Governance · Affiliate Watchlist · Scoped Self-Remediation · SHA-256 Examiner Export</span>
+        <span class="mono">09 / 10</span>
+      </footer>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 10: VERIFICATION, 24H TRADE-OFFS & NEXT 30 DAYS               -->
+    <!-- =================================================================== -->
+    <section class="slide" data-slide="10">
+      <header class="slide-top">
+        <div class="brand-mark">
+          <span class="brand-badge">
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 14L14 5M14 5H8M14 5V11" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          ClearPath Review
+        </div>
+        <span class="slide-section-tag">10 / 10 · Verification &amp; Next 30 Days</span>
+      </header>
+
+      <div class="slide-body" style="justify-content:space-between;">
+        <div>
+          <h2>Built for concurrent cold grading—ready for production rollout</h2>
+          <p class="subhead">Backed by 57 unit + HTTP API integration tests, 23 live browser assertions at 1280×800, and a disciplined 30-day enterprise roadmap.</p>
+        </div>
+
+        <div class="grid-2" style="flex:1; margin-top:14px; min-height:0;">
+          <div class="card card-white" style="padding:18px 20px; display:flex; flex-direction:column; justify-content:space-between;">
+            <div>
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+                <span style="font-size:14.5px; font-weight:700; color:var(--ink);">Verified Today</span>
+                <div style="display:flex; gap:6px;">
+                  <span class="pill pill-green"><span class="dot dot-green"></span>57/57 Vitest</span>
+                  <span class="pill pill-blue">23/23 Live E2E</span>
+                </div>
+              </div>
+              <ul class="bullet-list">
+                <li><strong>Unit + HTTP API Integration Coverage:</strong> 7 Vitest suites exercising all 16 seeded scenarios, Rate-Card cascades, amortization math, cloaking/homoglyphs/pinned-IP SSRF, and live Next.js API route handlers.</li>
+                <li><strong>Live 1280×800 Browser Verification:</strong> 23/23 cold-load &amp; interactive assertions passed (Tier-0 batch approve, 15-char reject guard, Partner Portal drift closure, Reset Demo; 0 console errors, 0 HTTP 500s, 0 clipping).</li>
+                <li><strong>Zero TypeScript or Build Warnings:</strong> Strict <code>tsc --noEmit</code> exit 0 and clean Next.js 15 production build (<code>32/32</code> static routes, <code>103 kB</code> shared JS).</li>
+                <li><strong>Production Concurrency &amp; Hard-Stops:</strong> Atomic single-tx Turso seeding (<code>cp_ws_id</code>), ReDoS pattern rejection (<code>HTTP 400</code>), locked non-waivable rules (<code>HTTP 403</code>), and fail-closed Hybrid AI.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="card" style="padding:18px 20px; display:flex; flex-direction:column; justify-content:space-between;">
+            <div>
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+                <span style="font-size:14.5px; font-weight:700; color:var(--ink);">Intentional 24h Scope Trade-Offs → Next 30 Days</span>
+                <span class="pill">Production Roadmap</span>
+              </div>
+              <ul class="bullet-list muted">
+                <li><strong>Enterprise SAML / Okta SSO &amp; Server RBAC:</strong> Replace the zero-login <code>Acting as:</code> demo switcher with IdP-backed role claims, approval authority limits, and issuing-bank sponsor gates.</li>
+                <li><strong>Multimodal Vision &amp; PDF OCR Review:</strong> Inspect display banners, social videos, and direct-mail PDFs for real rendered disclaimer font-size ratios and visual contrast.</li>
+                <li><strong>Locked Modular A/B Template Slots:</strong> Lock rate-bound disclosure blocks so compliant headline/CTA variants auto-clear into Tier-0 with zero human touch.</li>
+                <li><strong>CMS, Slack &amp; Email Publish Webhooks:</strong> Enforce pre-launch compliance locks at CI/CMS deploy, route 4h drift alerts to Slack, and dispatch partner remediation links automatically.</li>
+                <li><strong>Scheduled Playwright Affiliate Crawlers:</strong> Headless cron renders catching JS-injected rate tables, viewport truncation, and visual screenshot diffs across partner networks.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="cta-banner">
+          <div>
+            <div class="cta-title">ClearPath Review — Ready for 90-Second Cold Evaluation</div>
+            <div class="cta-sub">Live Demo: https://YOUR-LIVE-DEMO-URL.vercel.app &nbsp;·&nbsp; Repo: GitHub README + 90s Self-Guided Tour</div>
+          </div>
+          <div class="cta-tags">
+            <span class="cta-chip">Next.js 15 · Drizzle · Turso</span>
+            <span class="cta-chip">57 Tests · 23 E2E</span>
+            <span class="cta-chip">Zero Login Required</span>
+          </div>
+        </div>
+      </div>
+
+      <footer class="slide-footer">
+        <span>ClearPath Review · Built to Multiply Consumer Finance Compliance Marketing Throughput</span>
+        <span class="mono">10 / 10</span>
+      </footer>
+    </section>
+
+  </main>
+</body>
+</html>

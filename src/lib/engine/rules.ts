@@ -9,18 +9,23 @@ import {
   RuleDomain,
   Severity,
 } from '@/lib/domain/enums';
-import type {
-  AffiliatePartnerDTO,
-  AssetMetadata,
-  ChannelFields,
-  ExtractedClaims,
-  RuleDTO,
-  SecurityTelemetry,
+import {
+  MAX_CUSTOM_PATTERN_CHARS,
+  type AffiliatePartnerDTO,
+  type AssetMetadata,
+  type ChannelFields,
+  type ExtractedClaims,
+  type RuleDTO,
+  type SecurityTelemetry,
 } from '@/lib/domain/types';
 import type {
   AffiliatePartnerRow,
   RuleRow,
 } from '@/lib/db/schema';
+import {
+  computeAmortizedMonthlyPayment,
+  interpolateDisclosureBody,
+} from '@/lib/policy/interpolate-disclosure';
 import {
   sanitizeAndExtractHtml,
   type HtmlSanitizeResult,
@@ -560,6 +565,100 @@ function resolveSpan(
   return { exactQuote, spanStart, spanEnd };
 }
 
+/**
+ * ReDoS guard for custom user-supplied rule patterns.
+ * Rejects patterns longer than MAX_CUSTOM_PATTERN_CHARS (200), backreferences,
+ * nested quantifiers, repeated quantifiers, and quantified alternation groups
+ * that risk catastrophic backtracking on the Node.js event loop.
+ */
+export function isSafeRegexPattern(pattern: string): boolean {
+  if (typeof pattern !== 'string') return false;
+  const trimmed = pattern.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_CUSTOM_PATTERN_CHARS) {
+    return false;
+  }
+
+  // Reject numeric or named backreferences (\1..\9, \k<name>)
+  if (/\\(?:[1-9]|k<[^>]+>)/.test(trimmed)) {
+    return false;
+  }
+
+  // Reject consecutive quantifiers (e.g. a++, a**, a*+, a+{2,})
+  if (/(?:[+*]|\{\d+,?\d*\})\s*(?:[+*]|\{\d+,?\d*\})/.test(trimmed)) {
+    return false;
+  }
+
+  // Reject nested quantifiers inside a quantified group, e.g. (a+)+, (.*a){2,}, (\w*)+
+  if (
+    /\([^()]*?(?:[+*]|\{\d+,?\d*\})[^()]*?\)\s*(?:[+*]|\{\d+,?\d*\})/.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
+
+  // Reject quantified alternation groups, e.g. (a|a)+, (foo|foobar)*
+  if (/\([^()]*\|[^()]*\)\s*(?:[+*]|\{\d+,?\d*\})/.test(trimmed)) {
+    return false;
+  }
+
+  // Reject deeply nested parenthetical groups (> 4 levels)
+  let depth = 0;
+  let maxDepth = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+      if (depth > maxDepth) maxDepth = depth;
+    } else if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+    }
+  }
+  if (maxDepth > 4) {
+    return false;
+  }
+
+  try {
+    // eslint-disable-next-line no-new
+    new RegExp(trimmed, 'i');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function interpolateTemplateWithRateCard(
+  template: string | null | undefined,
+  product: Product,
+  rateCard?: RateCardLike | null,
+): string | null {
+  if (!template) return null;
+  if (!rateCard) return template;
+  return interpolateDisclosureBody(
+    { product, body: template },
+    {
+      product: rateCard.product,
+      minApr: rateCard.minApr ?? null,
+      maxApr: rateCard.maxApr ?? null,
+      baseRate: rateCard.baseRate ?? null,
+      introApr: rateCard.introApr ?? null,
+      introMonths: rateCard.introMonths ?? null,
+      originationFeeMinPct: rateCard.originationFeeMinPct ?? null,
+      originationFeeMaxPct: rateCard.originationFeeMaxPct ?? null,
+      annualFee: rateCard.annualFee ?? null,
+      repLoanAmount: rateCard.repLoanAmount ?? null,
+      repTermMonths: rateCard.repTermMonths ?? null,
+      repMonthlyPayment: rateCard.repMonthlyPayment ?? null,
+      version: rateCard.version,
+      updatedAt: rateCard.updatedAt,
+    },
+  );
+}
+
 function makeFinding(
   rule: NormalizedActiveRule,
   params: {
@@ -573,7 +672,21 @@ function makeFinding(
     recommendedDisclosureId?: string | null;
     quarantinedPayload?: string | null;
   },
+  context?: {
+    product: Product;
+    rateCard?: RateCardLike | null;
+  },
 ): DraftFinding {
+  const rawSuggested = params.suggestedRewrite ?? rule.suggestedFixTemplate ?? null;
+  const resolvedSuggested =
+    rawSuggested && context?.rateCard
+      ? interpolateTemplateWithRateCard(
+          rawSuggested,
+          context.product,
+          context.rateCard,
+        )
+      : rawSuggested;
+
   return {
     ruleId: rule.id,
     ruleName: rule.name,
@@ -586,7 +699,7 @@ function makeFinding(
     exactQuote: params.exactQuote ?? null,
     spanStart: params.spanStart ?? null,
     spanEnd: params.spanEnd ?? null,
-    suggestedRewrite: params.suggestedRewrite ?? rule.suggestedFixTemplate ?? null,
+    suggestedRewrite: resolvedSuggested,
     recommendedDisclosureId:
       params.recommendedDisclosureId !== undefined
         ? params.recommendedDisclosureId
@@ -705,9 +818,23 @@ export function runDeterministicRules(
 
   const recordFinding = (finding: DraftFinding): void => {
     if (!findingsByRuleId.has(finding.ruleId)) {
-      findingsByRuleId.set(finding.ruleId, finding);
+      const normalizedFinding =
+        finding.ruleId !== 'RATE-DRIFT-01' &&
+        finding.suggestedRewrite &&
+        input.rateCard
+          ? {
+              ...finding,
+              suggestedRewrite: interpolateTemplateWithRateCard(
+                finding.suggestedRewrite,
+                input.product,
+                input.rateCard,
+              ),
+            }
+          : finding;
+      findingsByRuleId.set(finding.ruleId, normalizedFinding);
     }
   };
+  const findingCtx = { product: input.product, rateCard: input.rateCard };
 
   // --------------------------------------------------------------------------
   // 1. SEC-CLOAK-01 — Cloaked Disclosures & Adversarial Review-Override Markup
@@ -772,13 +899,17 @@ export function runDeterministicRules(
 
   // --------------------------------------------------------------------------
   // 3. REGZ-CC-01 — Credit Card Intro APR Prominence & Proximate Go-To APR
+  //    Catches both 0% / "low" promo APRs AND non-zero intro/promo APRs (e.g. "1.99% intro APR for 12 months")
   //    Accepts BOTH "19.99%–28.99% variable APR" AND "variable APR of 19.99%–28.99%"
   // --------------------------------------------------------------------------
   const regzCc01 = ruleMap.get('REGZ-CC-01');
   if (ruleApplies(regzCc01, input.product, input.channel)) {
     evaluatedRuleIds.push(regzCc01.id);
     const promoMatch =
-      /\b(?:0(?:\.0+)?%|low)\s*(?:intro(?:ductory)?\s+)?(?:APR|interest)\b.{0,45}?\b(?:for\s+)?\d{1,2}\s*(?:months?|mos?)\b/i.exec(
+      /\b(?:0(?:\.0+)?%|low)\s*(?:intro(?:ductory)?\s+|promo(?:tional)?\s+)?(?:APR|interest)\b.{0,45}?\b(?:for\s+)?\d{1,2}\s*(?:months?|mos?)\b/i.exec(
+        canonicalText,
+      ) ??
+      /\b\d{1,2}(?:\.\d{1,2})?%\s*(?:intro(?:ductory)?|promo(?:tional)?|teaser)\s+(?:APR|interest)\b.{0,45}?\b(?:for\s+)?\d{1,2}\s*(?:months?|mos?)\b/i.exec(
         canonicalText,
       );
     if (promoMatch) {
@@ -814,24 +945,34 @@ export function runDeterministicRules(
         }
         const span = resolveSpan(promoMatch);
         recordFinding(
-          makeFinding(regzCc01, {
-            title: 'Promotional card APR missing "Intro" label or go-to variable APR',
-            explanation: `Promotional rate claim "${promoMatch[0]}" omits ${missingParts.join(' and ')} required in a prominent closely proximate location under 12 CFR § 1026.16(g)(3)–(4).`,
-            ...span,
-          }),
+          makeFinding(
+            regzCc01,
+            {
+              title: 'Promotional card APR missing "Intro" label or go-to variable APR',
+              explanation: `Promotional rate claim "${promoMatch[0]}" omits ${missingParts.join(' and ')} required in a prominent closely proximate location under 12 CFR § 1026.16(g)(3)–(4).`,
+              ...span,
+            },
+            findingCtx,
+          ),
         );
       }
     }
   }
 
   // --------------------------------------------------------------------------
-  // 4. REGZ-CC-02 — Open-End Trigger Terms ($0 Annual Fee / Rate)
+  // 4. REGZ-CC-02 — Open-End Trigger Terms ($0 Annual Fee / Purchase APR)
   // --------------------------------------------------------------------------
   const regzCc02 = ruleMap.get('REGZ-CC-02');
   if (ruleApplies(regzCc02, input.product, input.channel)) {
     evaluatedRuleIds.push(regzCc02.id);
     const openEndTrigger =
       /(?:\$0\s+annual\s+fee\b|\bno\s+annual\s+fee\b|\bno\s+interest\b|\bannual\s+fee\s*:\s*\$\d+)/i.exec(
+        canonicalText,
+      ) ??
+      /\b\d{1,2}(?:\.\d{1,2})?%(?:\s*(?:[–—-]|\s+to\s+)\s*\d{1,2}(?:\.\d{1,2})?%)?\s*(?:variable\s+)?(?:purchase\s+)?APR\b/i.exec(
+        canonicalText,
+      ) ??
+      /\b(?:variable\s+)?(?:purchase\s+)?APR\s*(?::|of|from)\s*\d{1,2}(?:\.\d{1,2})?%/i.exec(
         canonicalText,
       );
     if (openEndTrigger) {
@@ -853,11 +994,15 @@ export function runDeterministicRules(
         if (!hasPricingLink) missing.push('Rates & Fees / Schumer Box link');
         const span = resolveSpan(openEndTrigger);
         recordFinding(
-          makeFinding(regzCc02, {
-            title: `Open-end trigger ("${openEndTrigger[0]}") missing pricing disclosure`,
-            explanation: `Under 12 CFR § 1026.16(b)(1), negative fee/rate claims like "${openEndTrigger[0]}" trigger mandatory open-end disclosures. Copy is missing ${missing.join(' and ')}.`,
-            ...span,
-          }),
+          makeFinding(
+            regzCc02,
+            {
+              title: `Open-end trigger ("${openEndTrigger[0]}") missing pricing disclosure`,
+              explanation: `Under 12 CFR § 1026.16(b)(1), open-end fee or APR terms like "${openEndTrigger[0]}" trigger mandatory disclosures. Copy is missing ${missing.join(' and ')}.`,
+              ...span,
+            },
+            findingCtx,
+          ),
         );
       }
     }
@@ -906,7 +1051,7 @@ export function runDeterministicRules(
       ) ??
       /\bmonthly\s+payments?\s+of\s+\$\d[\d,]*(?:\.\d{2})?/i.exec(canonicalText);
     const termTrigger =
-      /\b(?:over|for)\s+\d{2,3}\s+(?:months?|mos?|years?)\b/i.exec(
+      /\b(?:over|for)\s+(?:\d{2,3}\s+(?:months?|mos?)|\d{1,2}\s+years?)\b/i.exec(
         canonicalText,
       ) ?? /\b\d{2,3}\s+monthly\s+payments?\b/i.exec(canonicalText);
     const downpaymentTrigger = /\b\d{1,2}%\s*down\b/i.exec(canonicalText);
@@ -941,11 +1086,15 @@ export function runDeterministicRules(
       if (missingTerms.length > 0) {
         const span = resolveSpan(triggerMatch);
         recordFinding(
-          makeFinding(regzCl01, {
-            title: `Closed-end trigger ("${triggerMatch[0]}") missing full repayment terms`,
-            explanation: `Advertising a closed-end payment or repayment term ("${triggerMatch[0]}") triggers mandatory 12 CFR § 1026.24(d)(2) disclosures. Missing: ${missingTerms.join(', ')}.`,
-            ...span,
-          }),
+          makeFinding(
+            regzCl01,
+            {
+              title: `Closed-end trigger ("${triggerMatch[0]}") missing full repayment terms`,
+              explanation: `Advertising a closed-end payment or repayment term ("${triggerMatch[0]}") triggers mandatory 12 CFR § 1026.24(d)(2) disclosures. Missing: ${missingTerms.join(', ')}.`,
+              ...span,
+            },
+            findingCtx,
+          ),
         );
       }
     }
@@ -987,12 +1136,26 @@ export function runDeterministicRules(
           );
         }
         const span = resolveSpan(mtgPaymentTrigger);
+        const mtgPrincipal = input.rateCard?.repLoanAmount ?? 325000;
+        const mtgTerm = input.rateCard?.repTermMonths ?? 360;
+        const mtgBase = input.rateCard?.baseRate ?? 5.75;
+        const mtgApr = input.rateCard?.minApr ?? 5.92;
+        const mtgPmt = computeAmortizedMonthlyPayment(
+          mtgPrincipal,
+          mtgBase,
+          mtgTerm,
+        );
+        const mtgYears = Math.round(mtgTerm / 12);
         recordFinding(
-          makeFinding(regzMtg01, {
-            title: 'Mortgage payment ad omits APR, repayment terms, or T&I escrow disclaimer',
-            explanation: `Advertising a mortgage monthly payment ("${mtgPaymentTrigger[0]}") without ${missing.join(', ')} violates 12 CFR § 1026.24(c), (d), and (f)(3)(i)(C). Verified 30-yr fixed P&I on $325,000 at 5.75% (5.92% APR) is $1,896.61/mo.`,
-            ...span,
-          }),
+          makeFinding(
+            regzMtg01,
+            {
+              title: 'Mortgage payment ad omits APR, repayment terms, or T&I escrow disclaimer',
+              explanation: `Advertising a mortgage monthly payment ("${mtgPaymentTrigger[0]}") without ${missing.join(', ')} violates 12 CFR § 1026.24(c), (d), and (f)(3)(i)(C). Verified ${mtgYears}-yr fixed P&I on $${mtgPrincipal.toLocaleString('en-US')} at ${mtgBase.toFixed(2)}% (${mtgApr.toFixed(2)}% APR) is $${mtgPmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/mo.`,
+              ...span,
+            },
+            findingCtx,
+          ),
         );
       }
     }
@@ -1000,15 +1163,16 @@ export function runDeterministicRules(
 
   // --------------------------------------------------------------------------
   // 8. REGZ-CL-02 — Closed-End Rate Percentage Without APR Label
+  //    Catches decimals, integers (e.g. "7%"), and unlabelled ranges ("7.49%–24.99%")
   // --------------------------------------------------------------------------
   const regzCl02 = ruleMap.get('REGZ-CL-02');
   if (ruleApplies(regzCl02, input.product, input.channel)) {
     evaluatedRuleIds.push(regzCl02.id);
     const rateMatch =
-      /\b(?:rates?\s+(?:as\s+low\s+as|starting\s+at|from|of|at)|as\s+low\s+as|at|from|dropped\s+to)\s+\d{1,2}\.\d{1,2}%(?!\s*(?:[–—-]\s*\d|APR|cash|back|down|origination|fee))/i.exec(
+      /\b(?:rates?\s+(?:as\s+low\s+as|starting\s+at|from|of|at)|as\s+low\s+as|at|from|dropped\s+to)\s+\d{1,2}(?:\.\d{1,2})?%(?:\s*(?:[–—-]|\s+to\s+)\s*\d{1,2}(?:\.\d{1,2})?%)?(?!\s*(?:APR|cash|back|down|origination|fee))/i.exec(
         canonicalText,
       ) ??
-      /\b\d{1,2}\.\d{1,2}%\s*(?:fixed\s+|starter\s+)?(?:interest\s+)?rate\b/i.exec(
+      /\b\d{1,2}(?:\.\d{1,2})?%(?:\s*(?:[–—-]|\s+to\s+)\s*\d{1,2}(?:\.\d{1,2})?%)?\s*(?:fixed\s+|starter\s+)?(?:interest\s+)?rate\b/i.exec(
         canonicalText,
       );
 
@@ -1023,11 +1187,15 @@ export function runDeterministicRules(
       if (!hasNearbyApr) {
         const span = resolveSpan(rateMatch);
         recordFinding(
-          makeFinding(regzCl02, {
-            title: `Credit rate ("${rateMatch[0]}") stated without APR label`,
-            explanation: `Under 12 CFR § 1026.24(c), advertising a rate percentage ("${rateMatch[0]}") without stating the Annual Percentage Rate (APR) is prohibited.`,
-            ...span,
-          }),
+          makeFinding(
+            regzCl02,
+            {
+              title: `Credit rate ("${rateMatch[0]}") stated without APR label`,
+              explanation: `Under 12 CFR § 1026.24(c), advertising a rate percentage ("${rateMatch[0]}") without stating the Annual Percentage Rate (APR) is prohibited.`,
+              ...span,
+            },
+            findingCtx,
+          ),
         );
       }
     }
@@ -1135,6 +1303,8 @@ export function runDeterministicRules(
 
   // --------------------------------------------------------------------------
   // 12. UDAAP-01 — Deceptive "No Hidden Fees" vs Origination Fee Deduction
+  //     Per FTC v. LendingClub, later fine-print does NOT cure contradictory
+  //     "no hidden fees" / "fee-free" headlines when originationFeeMaxPct > 0.
   // --------------------------------------------------------------------------
   const udaap01 = ruleMap.get('UDAAP-01');
   if (ruleApplies(udaap01, input.product, input.channel)) {
@@ -1143,19 +1313,21 @@ export function runDeterministicRules(
       canonicalText,
     );
     const hasProductOrigFee = (input.rateCard?.originationFeeMaxPct ?? 6) > 0;
-    const hasVisibleOrigFeeDisclosure =
-      /\borigination\s+fees?\b.{0,80}\b(?:deducted|loan\s+proceeds)\b/i.test(
-        canonicalText,
-      );
 
-    if (feeClaim && hasProductOrigFee && !hasVisibleOrigFeeDisclosure) {
+    if (feeClaim && hasProductOrigFee) {
       const span = resolveSpan(feeClaim);
+      const origMin = input.rateCard?.originationFeeMinPct ?? 1;
+      const origMax = input.rateCard?.originationFeeMaxPct ?? 6;
       recordFinding(
-        makeFinding(udaap01, {
-          title: `Deceptive "${feeClaim[0]}" claim conflicts with 1%–6% origination fee`,
-          explanation: `Claiming "${feeClaim[0]}" on a personal loan carrying a 1%–6% origination fee deducted from loan proceeds is deceptive under FTC Act § 5 and CFPA UDAAP (FTC v. LendingClub).`,
-          ...span,
-        }),
+        makeFinding(
+          udaap01,
+          {
+            title: `Deceptive "${feeClaim[0]}" claim conflicts with ${origMin}%–${origMax}% origination fee`,
+            explanation: `Claiming "${feeClaim[0]}" on a personal loan carrying a ${origMin}%–${origMax}% origination fee deducted from loan proceeds is deceptive under FTC Act § 5 and CFPA UDAAP (FTC v. LendingClub), even if origination fees are referenced elsewhere in the copy.`,
+            ...span,
+          },
+          findingCtx,
+        ),
       );
     }
   }
@@ -1317,7 +1489,7 @@ export function runDeterministicRules(
   if (ruleApplies(ecoaRule, input.product, input.channel)) {
     evaluatedRuleIds.push(ecoaRule.id);
     const discouragingMatch =
-      /\b(?:young\s+newlyweds?(?:\s+W-2\s+professionals?)?|young\s+professionals?|newlyweds?|millennials?|W-2\s+(?:professionals?|employees?|only)|salaried\s+only|suburban\s+(?:neighborhoods?|families?)|no\s+retirees?|ideal\s+for\s+young)\b/i.exec(
+      /\b(?:young\s+newlyweds?(?:\s+W-2\s+professionals?)?|young\s+professionals?|newlyweds?|millennials?|recent\s+college\s+grads?|college\s+graduates?\s+only|empty\s+nesters?|seniors?\s+only|W-2\s+(?:professionals?|employees?|only)|salaried\s+only|suburban\s+(?:neighborhoods?|families?)|no\s+(?:retirees?|seniors?|elderly|students?|self[- ]employed)|english[- ]speaking\s+(?:only|homeowners?|borrowers?|applicants?)|married\s+(?:couples?|homeowners?)\s+only|single\s+(?:men|women|professionals?)\s+only|native[- ]born|citizens?\s+only|exclude\s+zip\s+codes?|(?:ideal|built|designed|tailored)\s+for\s+(?:young|married|newlyweds?|millennials?|gen[- ]?z|recent\s+college\s+grads?|empty\s+nesters?|suburban))\b/i.exec(
         canonicalText,
       );
     const missingSpecialAdCategory =
@@ -1328,7 +1500,7 @@ export function runDeterministicRules(
       const details: string[] = [];
       if (discouragingMatch) {
         details.push(
-          `discouraging demographic/income/geographic phrasing ("${discouragingMatch[0]}") violating 12 CFR § 1002.4(b) (CFPB v. Townstone Financial) and Fair Housing Act 42 U.S.C. § 3604(c)`,
+          `discouraging demographic/income/language/geographic phrasing ("${discouragingMatch[0]}") violating 12 CFR § 1002.4(b) (CFPB v. Townstone Financial) and Fair Housing Act 42 U.S.C. § 3604(c)`,
         );
       }
       if (missingSpecialAdCategory) {
@@ -1337,13 +1509,17 @@ export function runDeterministicRules(
         );
       }
       recordFinding(
-        makeFinding(ecoaRule, {
-          title: discouragingMatch
-            ? 'ECOA / Fair Housing discouraging language detected'
-            : 'Paid Social credit/housing ad missing Special Ad Category flag',
-          explanation: `Detected ${details.join(' AND ')}.`,
-          ...span,
-        }),
+        makeFinding(
+          ecoaRule,
+          {
+            title: discouragingMatch
+              ? 'ECOA / Fair Housing discouraging language detected'
+              : 'Paid Social credit/housing ad missing Special Ad Category flag',
+            explanation: `Detected ${details.join(' AND ')}.`,
+            ...span,
+          },
+          findingCtx,
+        ),
       );
     }
   }
@@ -1407,7 +1583,7 @@ export function runDeterministicRules(
     const isTieredPlacement =
       input.affiliatePartner?.compModel === PartnerCompModel.TIERED_PLACEMENT;
     const steeringClaim =
-      /(?:\b(?:unbiased|objective)\s+algorithm(?:\s+ranks?\s+ClearPath\s+#1)?|\branks?\s+ClearPath\s+#1(?:\s+Best\s+Mortgage\s+Lender)?|#1\s+Best\s+Mortgage\s+Lender\b)/i.exec(
+      /(?:\b(?:unbiased|objective|neutral|independent)\s+(?:algorithm|ranking|scoring\s+engine|matcher|comparison\s+tool)(?:\s+(?:ranks?|puts?|picks?|matches?)\s+[\w\s]{1,30}?(?:#1|first|top))?|\branks?\s+[\w\s]{1,25}?\s+#1(?:\s+Best\s+Mortgage\s+Lender)?|#1\s+Best\s+Mortgage\s+Lender\b|\btop[- ]ranked\s+by\s+our\s+(?:unbiased|neutral|objective|independent)\b)/i.exec(
         canonicalText,
       );
 
@@ -1425,11 +1601,15 @@ export function runDeterministicRules(
         );
       }
       recordFinding(
-        makeFinding(ftcAff02, {
-          title: 'RESPA § 8 pay-to-play mortgage comparison steering',
-          explanation: `Violates 12 U.S.C. § 2607 (RESPA § 8) and the active Feb 2023 CFPB Digital Mortgage Comparison-Shopping Advisory Opinion (88 FR 9162): ${reasons.join(' and ')}.`,
-          ...span,
-        }),
+        makeFinding(
+          ftcAff02,
+          {
+            title: 'RESPA § 8 pay-to-play mortgage comparison steering',
+            explanation: `Violates 12 U.S.C. § 2607 (RESPA § 8) and the active Feb 2023 CFPB Digital Mortgage Comparison-Shopping Advisory Opinion (88 FR 9162): ${reasons.join(' and ')}.`,
+            ...span,
+          },
+          findingCtx,
+        ),
       );
     }
   }
@@ -1615,14 +1795,15 @@ export function runDeterministicRules(
     let spanEnd: number | null = null;
 
     if (rawPattern && rawPattern.trim().length > 0) {
-      if (isExplicitLiteral) {
+      if (isExplicitLiteral || !isSafeRegexPattern(rawPattern)) {
+        const needle = rawPattern.slice(0, MAX_CUSTOM_PATTERN_CHARS);
         const lowerText = canonicalText.toLowerCase();
-        const lowerNeedle = rawPattern.toLowerCase();
+        const lowerNeedle = needle.toLowerCase();
         const idx = lowerText.indexOf(lowerNeedle);
         if (idx !== -1) {
-          matchedText = canonicalText.slice(idx, idx + rawPattern.length);
+          matchedText = canonicalText.slice(idx, idx + needle.length);
           spanStart = idx;
-          spanEnd = idx + rawPattern.length;
+          spanEnd = idx + needle.length;
         }
       } else {
         try {
@@ -1636,13 +1817,14 @@ export function runDeterministicRules(
           }
         } catch {
           // Fallback to case-insensitive literal substring match if user wrote plain text
+          const needle = rawPattern.slice(0, MAX_CUSTOM_PATTERN_CHARS);
           const lowerText = canonicalText.toLowerCase();
-          const lowerNeedle = rawPattern.toLowerCase();
+          const lowerNeedle = needle.toLowerCase();
           const idx = lowerText.indexOf(lowerNeedle);
           if (idx !== -1) {
-            matchedText = canonicalText.slice(idx, idx + rawPattern.length);
+            matchedText = canonicalText.slice(idx, idx + needle.length);
             spanStart = idx;
-            spanEnd = idx + rawPattern.length;
+            spanEnd = idx + needle.length;
           }
         }
       }

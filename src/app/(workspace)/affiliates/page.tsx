@@ -1,16 +1,18 @@
 'use client';
 
 import * as React from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { AlertTriangle, Globe, RefreshCw } from 'lucide-react';
 import { Product, PRODUCT_LABELS } from '@/lib/domain/enums';
+import { formatDisplayPartnerUrl } from '@/lib/domain/rewrite-guard';
 import type {
   AffiliatePartnerDTO,
   AssetSummaryDTO,
   DriftEventDTO,
   RateCardEntryDTO,
 } from '@/lib/domain/types';
+import { cn } from '@/lib/utils';
 import {
   Button,
   Dialog,
@@ -42,6 +44,52 @@ interface RateCardsApiResponse {
   rateCards?: RateCardEntryDTO[];
 }
 
+interface PartnerScanPreset {
+  partnerId: string;
+  name: string;
+  monitoredUrl: string;
+  displayUrl: string;
+}
+
+const FALLBACK_SCAN_PRESETS: readonly PartnerScanPreset[] = [
+  {
+    partnerId: 'AFF-FASTLOANS',
+    name: 'FastLoansReview.io',
+    monitoredUrl: '/mock-affiliates/fastloans-review',
+    displayUrl: formatDisplayPartnerUrl('/mock-affiliates/fastloans-review'),
+  },
+  {
+    partnerId: 'AFF-RATEPULSE',
+    name: 'RatePulse Financial',
+    monitoredUrl: '/mock-affiliates/ratepulse-loans',
+    displayUrl: formatDisplayPartnerUrl('/mock-affiliates/ratepulse-loans'),
+  },
+  {
+    partnerId: 'AFF-HOMESCORE',
+    name: 'HomeScore Compare',
+    monitoredUrl: '/mock-affiliates/homescore-mortgage',
+    displayUrl: formatDisplayPartnerUrl('/mock-affiliates/homescore-mortgage'),
+  },
+  {
+    partnerId: 'AFF-CREDITWISELY',
+    name: 'CreditWisely Editorial',
+    monitoredUrl: '/mock-affiliates/creditwisely-loans',
+    displayUrl: formatDisplayPartnerUrl('/mock-affiliates/creditwisely-loans'),
+  },
+];
+
+function normalizeUrlForMatch(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+function sanitizeScanSummary(summary?: string | null): string | undefined {
+  if (!summary) return undefined;
+  return summary.replace(
+    /(?:https?:\/\/[^\s/]+)?\/mock-affiliates\/([a-z0-9][a-z0-9-]{0,63})/gi,
+    (match) => formatDisplayPartnerUrl(match),
+  );
+}
+
 function inferPartnerProduct(
   partner: AffiliatePartnerDTO,
   linkedAssets: AssetSummaryDTO[],
@@ -59,9 +107,11 @@ function inferPartnerProduct(
 }
 
 function AffiliatesPageInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const activeView =
     searchParams.get('tab') === 'expiring' ? 'expiring' : 'partners';
+  const partnerParam = searchParams.get('partner')?.trim() ?? '';
 
   const {
     actorName,
@@ -84,10 +134,11 @@ function AffiliatesPageInner() {
     string | null
   >(null);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const appliedPartnerParamRef = React.useRef<string | null>(null);
 
   const [scanDialogOpen, setScanDialogOpen] = React.useState(false);
   const [customUrl, setCustomUrl] = React.useState(
-    '/mock-affiliates/fastloans-review',
+    () => formatDisplayPartnerUrl('/mock-affiliates/fastloans-review'),
   );
   const [customPartnerId, setCustomPartnerId] = React.useState('');
   const [customUrlScanning, setCustomUrlScanning] = React.useState(false);
@@ -181,9 +232,52 @@ function AffiliatesPageInner() {
     [rows, selectedPartnerId],
   );
 
+  // Auto-select partner and open Drift Inspector when navigated via ?partner=<id>
+  React.useEffect(() => {
+    if (!partnerParam) {
+      appliedPartnerParamRef.current = null;
+      return;
+    }
+    if (partners.length === 0) return;
+    if (appliedPartnerParamRef.current === partnerParam) return;
+
+    const targetLower = partnerParam.toLowerCase();
+    const matched = partners.find(
+      (p) =>
+        p.id.toLowerCase() === targetLower ||
+        p.slug.toLowerCase() === targetLower,
+    );
+    if (matched) {
+      appliedPartnerParamRef.current = partnerParam;
+      setSelectedPartnerId(matched.id);
+      setDrawerOpen(true);
+    }
+  }, [partnerParam, partners]);
+
+  const scanPresets: PartnerScanPreset[] = React.useMemo(() => {
+    if (partners.length === 0) return [...FALLBACK_SCAN_PRESETS];
+    return partners.map((p) => ({
+      partnerId: p.id,
+      name: p.name,
+      monitoredUrl: p.monitoredUrl,
+      displayUrl: formatDisplayPartnerUrl(p.monitoredUrl),
+    }));
+  }, [partners]);
+
   const handleSelectPartner = (partnerId: string) => {
     setSelectedPartnerId(partnerId);
     setDrawerOpen(true);
+  };
+
+  const handleDrawerOpenChange = (nextOpen: boolean) => {
+    setDrawerOpen(nextOpen);
+    if (!nextOpen && partnerParam) {
+      appliedPartnerParamRef.current = null;
+      router.replace(
+        activeView === 'expiring' ? '/affiliates?tab=expiring' : '/affiliates',
+        { scroll: false },
+      );
+    }
   };
 
   const executeRescan = async (params: {
@@ -228,16 +322,20 @@ function AffiliatesPageInner() {
         setDrawerOpen(true);
       }
 
+      const targetLabel =
+        params.partnerName || formatDisplayPartnerUrl(params.url);
+      const cleanSummary = sanitizeScanSummary(result.summary);
+
       if (result.cloakingDetected) {
-        toast.warning(`Cloaking detected on ${params.partnerName || params.url}`, {
+        toast.warning(`Cloaking detected on ${targetLabel}`, {
           description:
-            result.summary ||
+            cleanSummary ||
             'Quarantined hidden markup safely in the partner inspector.',
         });
       } else {
-        toast.success(`Scanned ${params.partnerName || params.url}`, {
+        toast.success(`Scanned ${targetLabel}`, {
           description:
-            result.summary ||
+            cleanSummary ||
             `Completed live crawl (${result.findingsCount ?? 0} finding(s)).`,
         });
       }
@@ -312,11 +410,33 @@ function AffiliatesPageInner() {
     e.preventDefault();
     const trimmed = customUrl.trim();
     if (!trimmed) return;
+
+    const normalizedInput = normalizeUrlForMatch(trimmed);
+    const matchedPreset =
+      scanPresets.find(
+        (preset) =>
+          normalizeUrlForMatch(preset.displayUrl) === normalizedInput ||
+          normalizeUrlForMatch(preset.monitoredUrl) === normalizedInput,
+      ) ??
+      FALLBACK_SCAN_PRESETS.find(
+        (preset) =>
+          normalizeUrlForMatch(preset.displayUrl) === normalizedInput ||
+          normalizeUrlForMatch(preset.monitoredUrl) === normalizedInput,
+      );
+
+    const resolvedPartnerId =
+      customPartnerId || matchedPreset?.partnerId || undefined;
+    const resolvedPartner = resolvedPartnerId
+      ? partners.find((p) => p.id === resolvedPartnerId)
+      : undefined;
+    const resolvedScanUrl = matchedPreset?.monitoredUrl ?? trimmed;
+
     setCustomUrlScanning(true);
     try {
       await executeRescan({
-        partnerId: customPartnerId || undefined,
-        url: trimmed,
+        partnerId: resolvedPartnerId,
+        url: resolvedScanUrl,
+        partnerName: resolvedPartner?.name ?? matchedPreset?.name,
       });
       setScanDialogOpen(false);
     } catch (err) {
@@ -421,7 +541,11 @@ function AffiliatesPageInner() {
           ))}
         </div>
       ) : activeView === 'expiring' ? (
-        <ExpiringApprovalsTab expiringAssets={expiringAssets} />
+        <ExpiringApprovalsTab
+          expiringAssets={expiringAssets}
+          partners={partners}
+          onSelectPartner={handleSelectPartner}
+        />
       ) : (
         <PartnerScorecardTable
           rows={rows}
@@ -433,7 +557,7 @@ function AffiliatesPageInner() {
       {/* 560px Partner Detail Slide-Over Sheet */}
       <DriftInspectorPane
         open={drawerOpen}
-        onOpenChange={setDrawerOpen}
+        onOpenChange={handleDrawerOpenChange}
         partner={selectedRow?.partner ?? null}
         product={selectedRow?.product ?? null}
         drifts={selectedRow?.drifts ?? []}
@@ -469,17 +593,50 @@ function AffiliatesPageInner() {
                   id="custom-scan-url"
                   value={customUrl}
                   onChange={(e) => setCustomUrl(e.target.value)}
-                  placeholder="/mock-affiliates/fastloans-review or https://example.com/rates"
+                  placeholder="https://ratepulsefinancial.com/personal-loans/clearpath"
                   className="font-mono text-xs"
                 />
                 <p className="text-[11.5px] text-ink-tertiary mt-1.5 leading-relaxed">
-                  Protected by SSRF validation (blocks private and metadata
-                  ranges). Self-hosted{' '}
-                  <span className="font-mono text-ink-secondary">
-                    /mock-affiliates/*
-                  </span>{' '}
-                  pages scan deterministically.
+                  Protected by SSRF validation (blocks private networks and
+                  cloud metadata ranges). Pick a monitored partner below or
+                  enter any external page URL.
                 </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-ink-secondary">
+                  Monitored partner presets
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {scanPresets.map((preset) => {
+                    const isSelected =
+                      normalizeUrlForMatch(customUrl) ===
+                      normalizeUrlForMatch(preset.displayUrl);
+                    return (
+                      <button
+                        key={preset.partnerId}
+                        type="button"
+                        onClick={() => {
+                          setCustomUrl(preset.displayUrl);
+                          setCustomPartnerId(preset.partnerId);
+                        }}
+                        className={cn(
+                          'text-left px-2.5 py-2 rounded-md border transition-colors duration-100 cursor-pointer min-w-0',
+                          isSelected
+                            ? 'bg-surface-active border-line-strong text-ink'
+                            : 'bg-canvas border-line text-ink-secondary hover:bg-surface-hover hover:border-line-strong',
+                        )}
+                      >
+                        <div className="text-xs font-medium text-ink truncate">
+                          {preset.name}
+                        </div>
+                        <div className="font-mono text-[10.5px] text-ink-tertiary truncate mt-0.5">
+                          {preset.displayUrl}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div>

@@ -18,6 +18,8 @@ import {
   Severity,
   SeveritySchema,
 } from '@/lib/domain/enums';
+import { CustomRulePatternSchema } from '@/lib/domain/types';
+import { isSafeRegexPattern } from '@/lib/engine/rules';
 import { mapRuleRowToDTO, WRITE_ROLES } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -130,14 +132,22 @@ export async function POST(request: Request) {
     const resolvedPattern =
       data.matchPattern || data.pattern || data.phrase || cfgPattern;
 
-    if (!resolvedPattern) {
+    const patternValidation = CustomRulePatternSchema.safeParse(resolvedPattern);
+    if (!patternValidation.success) {
       return applyCookie(
         NextResponse.json(
-          { error: 'A non-empty matchPattern / phrase is required.' },
+          {
+            error:
+              patternValidation.error.issues[0]?.message ??
+              'A valid non-empty matchPattern / phrase (<= 200 chars) is required.',
+            code: 'UNSAFE_REGEX_PATTERN',
+          },
           { status: 400 },
         ),
       );
     }
+
+    const validatedPattern = patternValidation.data;
 
     const resolvedIsRegex =
       data.isRegex ??
@@ -146,12 +156,28 @@ export async function POST(request: Request) {
         : false);
 
     if (resolvedIsRegex) {
+      if (!isSafeRegexPattern(validatedPattern)) {
+        return applyCookie(
+          NextResponse.json(
+            {
+              error:
+                'Unsafe regular expression rejected (nested quantifiers, backreferences, or excessive complexity are blocked to prevent ReDoS).',
+              code: 'UNSAFE_REGEX_PATTERN',
+            },
+            { status: 400 },
+          ),
+        );
+      }
+
       try {
-        new RegExp(resolvedPattern, 'i');
+        new RegExp(validatedPattern, 'i');
       } catch {
         return applyCookie(
           NextResponse.json(
-            { error: `Invalid regular expression syntax: "${resolvedPattern}"` },
+            {
+              error: `Invalid regular expression syntax: "${validatedPattern}"`,
+              code: 'UNSAFE_REGEX_PATTERN',
+            },
             { status: 400 },
           ),
         );
@@ -163,9 +189,9 @@ export async function POST(request: Request) {
 
     const normalizedDetectorConfig: Record<string, unknown> = {
       ...(data.detectorConfig ?? {}),
-      pattern: resolvedPattern,
-      matchPattern: resolvedPattern,
-      phrase: resolvedPattern,
+      pattern: validatedPattern,
+      matchPattern: validatedPattern,
+      phrase: validatedPattern,
       isRegex: resolvedIsRegex,
       caseSensitive: false,
       version: 1,
@@ -174,7 +200,7 @@ export async function POST(request: Request) {
     const description =
       data.description && data.description.length > 0
         ? data.description
-        : `Flags marketing copy matching "${resolvedPattern}".`;
+        : `Flags marketing copy matching "${validatedPattern}".`;
 
     const newRow: RuleRow = {
       workspaceId,
@@ -212,7 +238,7 @@ export async function POST(request: Request) {
           severity: data.severity,
           products: data.products,
           channels: data.channels,
-          pattern: resolvedPattern,
+          pattern: validatedPattern,
           isRegex: resolvedIsRegex,
           statutoryCitation: data.statutoryCitation,
         },

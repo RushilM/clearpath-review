@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
+import {
+  pickLeastLoadedReviewer,
+  recomputeAffiliatePartnerHealth,
+} from '@/app/api/assets/_helpers';
 import { appendAuditEvent } from '@/lib/db/audit';
 import { db } from '@/lib/db/client';
 import {
@@ -9,7 +12,9 @@ import {
   assets,
   assetVersions,
   comments,
+  driftEvents,
   findings,
+  reviewers,
 } from '@/lib/db/schema';
 import { resolveWorkspaceForRequest } from '@/lib/db/workspace';
 import {
@@ -18,24 +23,22 @@ import {
   AuditEventType,
   Channel,
   ContentFormat,
+  DriftStatus,
   FindingStatus,
   Product,
   RiskTier,
 } from '@/lib/domain/enums';
 import { computeSlaDueAt } from '@/lib/domain/state-machine';
-import type { AssetMetadata } from '@/lib/domain/types';
+import {
+  PartnerSubmitCopySchema,
+  type AssetMetadata,
+} from '@/lib/domain/types';
 import { runComplianceAnalysis } from '@/lib/engine/analyzer';
 import { computeDeltaDiff } from '@/lib/engine/diff';
 import { safeJsonParse } from '@/lib/utils';
 
 export const runtime = 'nodejs';
-
-const PartnerSubmitSchema = z.object({
-  assetId: z.string().trim().min(1, 'assetId is required'),
-  updatedCopy: z.string().trim().min(1, 'updatedCopy is required'),
-  submittedByEmail: z.string().trim().optional(),
-  note: z.string().trim().optional(),
-});
+export const maxDuration = 30;
 
 export async function POST(
   request: Request,
@@ -68,7 +71,7 @@ export async function POST(
     }
 
     const rawBody = await request.json().catch(() => null);
-    const parsed = PartnerSubmitSchema.safeParse(rawBody);
+    const parsed = PartnerSubmitCopySchema.safeParse(rawBody);
     if (!parsed.success) {
       return applyCookie(
         NextResponse.json(
@@ -120,20 +123,7 @@ export async function POST(
     const contentFormat = isHtml ? ContentFormat.HTML : ContentFormat.PLAIN_TEXT;
     const metadata = safeJsonParse<AssetMetadata>(asset.metadataJson, {});
 
-    const existingVersions = await db
-      .select()
-      .from(assetVersions)
-      .where(
-        and(
-          eq(assetVersions.workspaceId, workspaceId),
-          eq(assetVersions.assetId, asset.id),
-        ),
-      )
-      .orderBy(desc(assetVersions.versionNumber));
-
-    const prevVersion = existingVersions[0] ?? null;
-    const newVersionNumber = (prevVersion?.versionNumber ?? 0) + 1;
-
+    // Run full 5-stage analysis outside DB write lock
     const analysis = await runComplianceAnalysis({
       mode: 'full',
       product: asset.product as Product,
@@ -151,13 +141,6 @@ export async function POST(
       now,
     });
 
-    const deltaDiff = prevVersion
-      ? computeDeltaDiff(prevVersion.canonicalText, analysis.canonicalText, {
-          fromVersionNumber: prevVersion.versionNumber,
-          toVersionNumber: newVersionNumber,
-        })
-      : null;
-
     const nextStatus: AssetStatus =
       analysis.riskTier === RiskTier.TIER_2_LEGAL
         ? AssetStatus.ESCALATED_LEGAL
@@ -172,14 +155,46 @@ export async function POST(
       now,
     ).toISOString();
 
-    const submitterLabel =
-      submittedByEmail && submittedByEmail.length > 0
-        ? `${partner.name} (${submittedByEmail})`
-        : partner.name;
+    const cleanedEmail = submittedByEmail?.trim() || null;
+    const submitterLabel = cleanedEmail
+      ? `${partner.name} (${cleanedEmail})`
+      : partner.name;
 
     const newVersionId = `ver_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+    const newRuleIds = new Set(analysis.findings.map((f) => f.ruleId));
+    const hasRateOrCloakBlocker =
+      newRuleIds.has('RATE-DRIFT-01') || newRuleIds.has('SEC-CLOAK-01');
+    const shouldResolveDrift =
+      analysis.findings.length === 0 || !hasRateOrCloakBlocker;
+
+    let newVersionNumber = 2;
+    let driftResolved = false;
+    let resolvedDriftIds: string[] = [];
+    let resolvedFindingRuleIds: string[] = [];
 
     await db.transaction(async (tx) => {
+      // Read existing versions inside the write transaction to prevent concurrent version collisions
+      const existingVersions = await tx
+        .select()
+        .from(assetVersions)
+        .where(
+          and(
+            eq(assetVersions.workspaceId, workspaceId),
+            eq(assetVersions.assetId, asset.id),
+          ),
+        )
+        .orderBy(desc(assetVersions.versionNumber));
+
+      const prevVersion = existingVersions[0] ?? null;
+      newVersionNumber = (prevVersion?.versionNumber ?? 0) + 1;
+
+      const deltaDiff = prevVersion
+        ? computeDeltaDiff(prevVersion.canonicalText, analysis.canonicalText, {
+            fromVersionNumber: prevVersion.versionNumber,
+            toVersionNumber: newVersionNumber,
+          })
+        : null;
+
       // 1. Insert strictly immutable v(n+1)
       await tx.insert(assetVersions).values({
         workspaceId,
@@ -203,7 +218,40 @@ export async function POST(
         createdAt: nowIso,
       });
 
-      // 2. Insert deduplicated findings for v(n+1)
+      // 2. Mark prior version's OPEN findings that no longer fire as RESOLVED
+      if (prevVersion) {
+        const prevOpenFindings = await tx
+          .select()
+          .from(findings)
+          .where(
+            and(
+              eq(findings.workspaceId, workspaceId),
+              eq(findings.assetVersionId, prevVersion.id),
+              eq(findings.status, FindingStatus.OPEN),
+            ),
+          );
+
+        const resolvedIds = prevOpenFindings
+          .filter((f) => !newRuleIds.has(f.ruleId))
+          .map((f) => f.id);
+        resolvedFindingRuleIds = prevOpenFindings
+          .filter((f) => !newRuleIds.has(f.ruleId))
+          .map((f) => f.ruleId);
+
+        if (resolvedIds.length > 0) {
+          await tx
+            .update(findings)
+            .set({ status: FindingStatus.RESOLVED })
+            .where(
+              and(
+                eq(findings.workspaceId, workspaceId),
+                inArray(findings.id, resolvedIds),
+              ),
+            );
+        }
+      }
+
+      // 3. Insert deduplicated findings for v(n+1)
       for (const finding of analysis.findings) {
         const findingId = `fnd_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
         await tx
@@ -236,7 +284,41 @@ export async function POST(
           .onConflictDoNothing();
       }
 
-      // 3. Update asset pointer, status, risk tier & revision count
+      // 4. Ensure Legal escalation routes to a Legal Approver (e.g. REV-ELENA)
+      let nextAssignedTo = asset.assignedTo;
+      const currentAssignee = asset.assignedTo
+        ? (
+            await tx
+              .select()
+              .from(reviewers)
+              .where(
+                and(
+                  eq(reviewers.workspaceId, workspaceId),
+                  eq(reviewers.id, asset.assignedTo),
+                ),
+              )
+              .limit(1)
+          )[0] ?? null
+        : null;
+
+      const needsReassignment =
+        !currentAssignee ||
+        currentAssignee.isOoo ||
+        (analysis.riskTier === RiskTier.TIER_2_LEGAL &&
+          currentAssignee.role !== ActorRole.LEGAL_APPROVER);
+
+      if (needsReassignment) {
+        const picked = await pickLeastLoadedReviewer(
+          tx,
+          workspaceId,
+          analysis.riskTier,
+        );
+        if (picked) {
+          nextAssignedTo = picked.id;
+        }
+      }
+
+      // 5. Update asset pointer, status, risk tier, assignee & revision count
       await tx
         .update(assets)
         .set({
@@ -245,6 +327,7 @@ export async function POST(
           status: nextStatus,
           riskScore: analysis.riskScore,
           riskTier: analysis.riskTier,
+          assignedTo: nextAssignedTo,
           cleanPassBadge: analysis.cleanPassBadge,
           slaDueAt,
           slaPausedAt: null,
@@ -257,7 +340,43 @@ export async function POST(
           and(eq(assets.workspaceId, workspaceId), eq(assets.id, asset.id)),
         );
 
-      // 4. Optional partner remediation note as workbench comment
+      // 6. Close linked open drift alerts & refresh partner health when drift/cloaking clears
+      if (shouldResolveDrift) {
+        const openDrifts = await tx
+          .select({ id: driftEvents.id })
+          .from(driftEvents)
+          .where(
+            and(
+              eq(driftEvents.workspaceId, workspaceId),
+              eq(driftEvents.assetId, asset.id),
+              inArray(driftEvents.status, [
+                DriftStatus.OPEN,
+                DriftStatus.REMEDIATION_SENT,
+              ]),
+            ),
+          );
+
+        if (openDrifts.length > 0) {
+          resolvedDriftIds = openDrifts.map((d) => d.id);
+          driftResolved = true;
+          await tx
+            .update(driftEvents)
+            .set({
+              status: DriftStatus.RESOLVED,
+              resolvedAt: nowIso,
+            })
+            .where(
+              and(
+                eq(driftEvents.workspaceId, workspaceId),
+                inArray(driftEvents.id, resolvedDriftIds),
+              ),
+            );
+        }
+      }
+
+      await recomputeAffiliatePartnerHealth(tx, workspaceId, partner.id, now);
+
+      // 7. Optional partner remediation note as workbench comment
       if (note && note.length > 0) {
         await tx.insert(comments).values({
           workspaceId,
@@ -277,7 +396,7 @@ export async function POST(
         });
       }
 
-      // 5. Append immutable SHA-256 audit event
+      // 8. Append immutable SHA-256 audit event
       await appendAuditEvent(tx, workspaceId, {
         eventType: AuditEventType.PARTNER_PORTAL_SUBMISSION,
         actorName: submitterLabel,
@@ -285,11 +404,11 @@ export async function POST(
         entityType: 'ASSET_VERSION',
         entityId: newVersionId,
         assetId: asset.id,
-        summary: `${partner.name} submitted remediated ${asset.assetCode} v${newVersionNumber} via scoped Partner Portal (Risk ${analysis.riskScore}/100 · ${nextStatus})`,
+        summary: `${partner.name} submitted remediated ${asset.assetCode} v${newVersionNumber} via scoped Partner Portal (Risk ${analysis.riskScore}/100 · ${nextStatus}${driftResolved ? ` · resolved ${resolvedDriftIds.length} drift alert(s)` : ''})`,
         payload: {
           partnerId: partner.id,
           partnerName: partner.name,
-          submittedByEmail: submittedByEmail ?? null,
+          submittedByEmail: cleanedEmail,
           assetId: asset.id,
           assetCode: asset.assetCode,
           versionId: newVersionId,
@@ -299,6 +418,9 @@ export async function POST(
           riskTier: analysis.riskTier,
           routedStatus: nextStatus,
           findingsCount: analysis.findings.length,
+          resolvedFindingRuleIds,
+          driftResolved,
+          resolvedDriftIds,
           note: note ?? null,
         },
         createdAt: nowIso,
@@ -318,6 +440,9 @@ export async function POST(
           riskTier: analysis.riskTier,
           status: nextStatus,
           findingsCount: analysis.findings.length,
+          driftResolved,
+          resolvedDriftCount: resolvedDriftIds.length,
+          resolvedFindingRuleIds,
           submittedAt: nowIso,
         },
         { status: 201 },

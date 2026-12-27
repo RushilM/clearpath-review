@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
+import { ParseEmailPayloadSchema } from '@/lib/domain/types';
 import { db } from '@/lib/db/client';
 import { affiliatePartners } from '@/lib/db/schema';
 import { resolveWorkspaceForRequest } from '@/lib/db/workspace';
@@ -15,10 +15,6 @@ import {
 
 export const runtime = 'nodejs';
 
-const ParseEmailRequestSchema = z.object({
-  rawEmail: z.string().trim().min(1, 'Raw email text is required.'),
-});
-
 export async function POST(request: Request) {
   try {
     const { workspaceId, applyCookie } = await resolveWorkspaceForRequest(request);
@@ -28,7 +24,7 @@ export async function POST(request: Request) {
       return applyCookie(parsedBody.response);
     }
 
-    const validation = ParseEmailRequestSchema.safeParse(parsedBody.data);
+    const validation = ParseEmailPayloadSchema.safeParse(parsedBody.data);
     if (!validation.success) {
       return applyCookie(
         jsonError(

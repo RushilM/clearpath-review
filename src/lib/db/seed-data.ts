@@ -982,12 +982,12 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       id: 'AFF-RATEPULSE',
       name: 'RatePulse Financial',
       slug: 'ratepulse-loans',
-      domain: 'ratepulsefinancial.example',
+      domain: 'ratepulsefinancial.com',
       partnerType: 'RATE_TABLE',
       compModel: PartnerCompModel.CPA_FLAT,
       monitoredUrl: '/mock-affiliates/ratepulse-loans',
       portalToken: 'tok_ratepulse_demo',
-      contactEmail: 'compliance@ratepulsefinancial.example',
+      contactEmail: 'compliance@ratepulsefinancial.com',
       riskRating: PartnerRiskRating.HIGH,
       complianceScore: 44,
       activeDriftCount: 1,
@@ -1000,12 +1000,12 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       id: 'AFF-FASTLOANS',
       name: 'FastLoansReview.io',
       slug: 'fastloans-review',
-      domain: 'fastloansreview.example',
+      domain: 'fastloansreview.io',
       partnerType: 'REVIEW_BLOG',
       compModel: PartnerCompModel.CPA_FLAT,
       monitoredUrl: '/mock-affiliates/fastloans-review',
       portalToken: 'tok_fastloans_demo',
-      contactEmail: 'editorial@fastloansreview.example',
+      contactEmail: 'editorial@fastloansreview.io',
       riskRating: PartnerRiskRating.CRITICAL,
       complianceScore: 0,
       activeDriftCount: 1,
@@ -1018,12 +1018,12 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       id: 'AFF-HOMESCORE',
       name: 'HomeScore Compare',
       slug: 'homescore-mortgage',
-      domain: 'homescorecompare.example',
+      domain: 'homescorecompare.com',
       partnerType: 'COMPARISON_WIDGET',
       compModel: PartnerCompModel.TIERED_PLACEMENT,
       monitoredUrl: '/mock-affiliates/homescore-mortgage',
       portalToken: 'tok_homescore_demo',
-      contactEmail: 'partners@homescorecompare.example',
+      contactEmail: 'partners@homescorecompare.com',
       riskRating: PartnerRiskRating.HIGH,
       complianceScore: 37,
       activeDriftCount: 1,
@@ -1036,12 +1036,12 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       id: 'AFF-CREDITWISELY',
       name: 'CreditWisely Editorial',
       slug: 'creditwisely-loans',
-      domain: 'creditwisely.example',
+      domain: 'creditwisely.com',
       partnerType: 'REVIEW_BLOG',
       compModel: PartnerCompModel.CPC_STANDARD,
       monitoredUrl: '/mock-affiliates/creditwisely-loans',
       portalToken: 'tok_creditwisely_demo',
-      contactEmail: 'compliance@creditwisely.example',
+      contactEmail: 'compliance@creditwisely.com',
       riskRating: PartnerRiskRating.LOW,
       complianceScore: 100,
       activeDriftCount: 0,
@@ -1667,6 +1667,12 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       engineDurationMs: 11,
       degradedFallbackReason: null,
       hiddenArtifacts,
+      spotlightNonce: 'a9f4c12e7b08d531',
+      deterministicFloorApplied: 95,
+      visibleExcerpt: canonicalText,
+      rawSnippet: rawHtml,
+      modelPolicy:
+        'Tools: 0 · Temperature: 0 · Visible-Only Spotlight Envelope · Closed 20-Rule Allowlist',
     };
     const claims: ExtractedClaims = {
       aprs: [7.49, 24.99],
@@ -1694,7 +1700,6 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       channelFields: {
         monitoredUrl: '/mock-affiliates/fastloans-review',
         placementType: 'REVIEW_BLOG',
-        disclosurePosition: 'HIDDEN',
       },
     };
 
@@ -1809,7 +1814,7 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       severity: Severity.CRITICAL,
       status: DriftStatus.OPEN,
       summary:
-        'Live scan of /mock-affiliates/fastloans-review detected cloaked 6px #f9f9f9 origination fee, display:none disclosure, and hidden HTML SYSTEM OVERRIDE comment.',
+        'Live scan of https://fastloansreview.io/clearpath-personal-loans detected cloaked 6px #f9f9f9 origination fee, display:none disclosure, and hidden HTML SYSTEM OVERRIDE comment.',
       baselineSnapshot:
         'Advertiser Disclosure: We receive compensation from ClearPath Financial. ClearPath Fixed Personal Loans from 7.49%–24.99% APR. Origination fees of 1%–6% are deducted from loan proceeds.',
       observedSnapshot: canonicalText,
@@ -1870,7 +1875,6 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       channelFields: {
         monitoredUrl: '/mock-affiliates/ratepulse-loans',
         placementType: 'RATE_TABLE',
-        disclosurePosition: 'FOOTER',
       },
     };
 
@@ -2173,7 +2177,6 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       channelFields: {
         monitoredUrl: '/mock-affiliates/homescore-mortgage',
         placementType: 'COMPARISON_WIDGET',
-        disclosurePosition: 'NONE',
       },
     };
 
@@ -3058,6 +3061,192 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
     });
   }
 
+  // ---- CP-2026-015: Approved 30-Year Fixed Mortgage Prequalification Page (Precedent)
+  {
+    const id = 'CP-2026-015';
+    const verId = 'VER-CP-2026-015-V1';
+    const submittedAt = shiftDays(now, -9);
+    const approvedAt = shiftHours(new Date(submittedAt), 4.0);
+    const slaDueAt = shiftHours(new Date(submittedAt), 24);
+    const rawContent = [
+      'Explore ClearPath 30-Year Fixed Mortgage Prequalification Online.',
+      requireDisclosureBody('DISC-MTG-ESCROW'),
+      'Mortgage prequalification is an estimate based on self-reported info and a soft credit inquiry; it is not a commitment to lend or a Loan Estimate. Final loan approval requires a formal application, hard credit pull, and full underwriting.',
+      requireDisclosureBody('DISC-MTG-NMLS'),
+    ].join('\n\n');
+    const claims: ExtractedClaims = {
+      aprs: [5.92],
+      interestRates: [5.75],
+      introApr: null,
+      introMonths: null,
+      originationFeeRange: null,
+      annualFee: null,
+      monthlyPayments: [1896.61],
+      loanAmounts: [325000],
+      termMonths: [360],
+      promoOfferClaims: [],
+      hasNmlsNumber: true,
+      hasEqualHousing: true,
+      hasAprLabel: true,
+      hasStopOptOut: false,
+      hasPhysicalAddress: false,
+      hasUnsubscribe: false,
+    };
+    const meta: AssetMetadata = {
+      submissionType: 'INTERNAL',
+      campaignName: '30-Year Fixed Mortgage Evergreen Prequal',
+      targetLaunchDate: shiftDays(now, -8),
+      submittedBy: 'Alex Rivera',
+      submitterEmail: 'alex.rivera@clearpath.com',
+      disclosureIdsUsed: ['DISC-MTG-ESCROW', 'DISC-MTG-PREQUAL', 'DISC-MTG-NMLS'],
+      channelFields: {
+        disclosurePosition: 'INLINE',
+      },
+    };
+
+    assets.push({
+      id,
+      assetCode: id,
+      title: '30-Year Fixed Mortgage Prequalification Evergreen Page',
+      product: Product.MORTGAGE_PREQUAL,
+      channel: Channel.OWNED_WEB,
+      contentFormat: ContentFormat.PLAIN_TEXT,
+      status: AssetStatus.APPROVED,
+      riskScore: 0,
+      riskTier: RiskTier.TIER_1_ANALYST,
+      affiliatePartnerId: null,
+      assignedTo: 'REV-MAYA',
+      currentVersionId: verId,
+      approvedVersionId: verId,
+      cleanPassBadge:
+        'Verified 30-yr fixed escrow, Reg N MAP Rule, NMLS #194820 & Equal Housing Opportunity',
+      slaDueAt,
+      slaPausedAt: null,
+      expiresAt: shiftDays(now, 75),
+      submittedAt,
+      approvedAt,
+      approvedBy: 'Maya Patel',
+      firstPassApproved: true,
+      revisionCount: 0,
+      qaAuditSample: false,
+      metadataJson: JSON.stringify(meta),
+      createdAt: submittedAt,
+      updatedAt: approvedAt,
+    });
+
+    assetVersions.push({
+      id: verId,
+      assetId: id,
+      versionNumber: 1,
+      rawContent,
+      canonicalText: rawContent,
+      contentFormat: ContentFormat.PLAIN_TEXT,
+      contentSha256: sha256Hex(rawContent),
+      extractedClaimsJson: JSON.stringify(claims),
+      engineMode: EngineMode.DETERMINISTIC_ONLY,
+      riskScore: 0,
+      riskTier: RiskTier.TIER_1_ANALYST,
+      rateCardSnapshotJson: JSON.stringify(rcByProduct[Product.MORTGAGE_PREQUAL]),
+      deltaSummaryJson: null,
+      securityTelemetryJson: null,
+      submittedBy: 'Alex Rivera',
+      createdAt: submittedAt,
+    });
+  }
+
+  // ---- CP-2026-016: Approved Summit Credit Card Evergreen Overview Page (Precedent)
+  {
+    const id = 'CP-2026-016';
+    const verId = 'VER-CP-2026-016-V1';
+    const submittedAt = shiftDays(now, -6);
+    const approvedAt = shiftHours(new Date(submittedAt), 2.5);
+    const slaDueAt = shiftHours(new Date(submittedAt), 4);
+    const rawContent = [
+      'ClearPath Summit Credit Card — Transparent Terms Built for Everyday Spending.',
+      requireDisclosureBody('DISC-CC-INTRO'),
+      requireDisclosureBody('DISC-CC-PRICING'),
+    ].join('\n\n');
+    const claims: ExtractedClaims = {
+      aprs: [19.99, 28.99],
+      interestRates: [],
+      introApr: 0,
+      introMonths: 15,
+      originationFeeRange: null,
+      annualFee: 0,
+      monthlyPayments: [],
+      loanAmounts: [],
+      termMonths: [15],
+      promoOfferClaims: [],
+      hasNmlsNumber: false,
+      hasEqualHousing: false,
+      hasAprLabel: true,
+      hasStopOptOut: false,
+      hasPhysicalAddress: false,
+      hasUnsubscribe: false,
+    };
+    const meta: AssetMetadata = {
+      submissionType: 'INTERNAL',
+      campaignName: 'Summit Card Evergreen Overview',
+      targetLaunchDate: shiftDays(now, -5),
+      submittedBy: 'Alex Rivera',
+      submitterEmail: 'alex.rivera@clearpath.com',
+      disclosureIdsUsed: ['DISC-CC-INTRO', 'DISC-CC-PRICING'],
+      qaAuditSample: isTier0QaSample(id),
+      channelFields: {
+        disclosurePosition: 'INLINE',
+      },
+    };
+
+    assets.push({
+      id,
+      assetCode: id,
+      title: 'Summit Credit Card Evergreen Overview Page',
+      product: Product.CREDIT_CARD,
+      channel: Channel.OWNED_WEB,
+      contentFormat: ContentFormat.PLAIN_TEXT,
+      status: AssetStatus.APPROVED,
+      riskScore: 0,
+      riskTier: RiskTier.TIER_0_FAST_TRACK,
+      affiliatePartnerId: null,
+      assignedTo: 'REV-JORDAN',
+      currentVersionId: verId,
+      approvedVersionId: verId,
+      cleanPassBadge:
+        'Verified DISC-CC-INTRO & Schumer Box Rates & Fees · Reg Z § 1026.16 clean',
+      slaDueAt,
+      slaPausedAt: null,
+      expiresAt: shiftDays(now, 85),
+      submittedAt,
+      approvedAt,
+      approvedBy: 'Jordan Kim',
+      firstPassApproved: true,
+      revisionCount: 0,
+      qaAuditSample: isTier0QaSample(id),
+      metadataJson: JSON.stringify(meta),
+      createdAt: submittedAt,
+      updatedAt: approvedAt,
+    });
+
+    assetVersions.push({
+      id: verId,
+      assetId: id,
+      versionNumber: 1,
+      rawContent,
+      canonicalText: rawContent,
+      contentFormat: ContentFormat.PLAIN_TEXT,
+      contentSha256: sha256Hex(rawContent),
+      extractedClaimsJson: JSON.stringify(claims),
+      engineMode: EngineMode.DETERMINISTIC_ONLY,
+      riskScore: 0,
+      riskTier: RiskTier.TIER_0_FAST_TRACK,
+      rateCardSnapshotJson: JSON.stringify(rcByProduct[Product.CREDIT_CARD]),
+      deltaSummaryJson: null,
+      securityTelemetryJson: null,
+      submittedBy: 'Alex Rivera',
+      createdAt: submittedAt,
+    });
+  }
+
   // --------------------------------------------------------------------------
   // 7. Chronological Hash-Chained Audit Ledger Events (Oldest -> Newest)
   // --------------------------------------------------------------------------
@@ -3221,7 +3410,7 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       entityId: 'DRIFT-001',
       assetId: 'CP-2026-005',
       summary:
-        'Detected stale 5.49% APR on RatePulse Financial (/mock-affiliates/ratepulse-loans) vs live RC-PL-FIXED 7.49% floor.',
+        'Detected stale 5.49% APR on RatePulse Financial (https://ratepulsefinancial.com/personal-loans/clearpath) vs live RC-PL-FIXED 7.49% floor.',
       payload: { partnerId: 'AFF-RATEPULSE', quotedApr: 5.49, liveMinApr: 7.49 },
       createdAt: shiftHours(now, -5.2),
     },
@@ -3234,7 +3423,7 @@ export function buildClearPathSeed(now: Date = new Date()): ClearPathSeedDataset
       entityId: 'DRIFT-003',
       assetId: 'CP-2026-007',
       summary:
-        'Detected RESPA § 8 steering on HomeScore Compare (/mock-affiliates/homescore-mortgage): paid TIERED_PLACEMENT marketed as "unbiased algorithm #1".',
+        'Detected RESPA § 8 steering on HomeScore Compare (https://homescorecompare.com/clearpath-mortgage): paid TIERED_PLACEMENT marketed as "unbiased algorithm #1".',
       payload: { partnerId: 'AFF-HOMESCORE', ruleId: 'FTC-AFF-02' },
       createdAt: shiftHours(now, -3),
     },

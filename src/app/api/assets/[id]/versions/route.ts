@@ -17,6 +17,7 @@ import { computeSlaDueAt } from '@/lib/domain/state-machine';
 import {
   AssetMetadataSchema,
   ChannelFieldsSchema,
+  MAX_RAW_CONTENT_CHARS,
   type AssetMetadata,
   type DeltaDiffResult,
 } from '@/lib/domain/types';
@@ -28,6 +29,7 @@ import {
   assets,
   findings,
   reviewers,
+  type AssetVersionRow,
 } from '@/lib/db/schema';
 import { resolveWorkspaceForRequest } from '@/lib/db/workspace';
 import { runComplianceAnalysis } from '@/lib/engine/analyzer';
@@ -47,7 +49,14 @@ export const runtime = 'nodejs';
 export const maxDuration = 30;
 
 const CreateVersionRequestSchema = z.object({
-  rawContent: z.string().trim().min(1, 'Updated copy content is required.'),
+  rawContent: z
+    .string()
+    .trim()
+    .min(1, 'Updated copy content is required.')
+    .max(
+      MAX_RAW_CONTENT_CHARS,
+      `Updated copy exceeds ${MAX_RAW_CONTENT_CHARS.toLocaleString('en-US')}-character limit.`,
+    ),
   contentFormat: ContentFormatSchema.optional(),
   submittedBy: z.string().trim().min(1).default('Alex Rivera'),
   actorRole: ActorRoleSchema.default('MARKETER'),
@@ -92,47 +101,33 @@ export async function POST(
     const now = new Date();
     const nowIso = now.toISOString();
 
-    const [existingVersions, partnerRows, currentAssigneeRows] =
-      await Promise.all([
-        db
-          .select()
-          .from(assetVersions)
-          .where(
-            and(
-              eq(assetVersions.workspaceId, workspaceId),
-              eq(assetVersions.assetId, assetRow.id),
-            ),
-          )
-          .orderBy(asc(assetVersions.versionNumber)),
-        assetRow.affiliatePartnerId
-          ? db
-              .select()
-              .from(affiliatePartners)
-              .where(
-                and(
-                  eq(affiliatePartners.workspaceId, workspaceId),
-                  eq(affiliatePartners.id, assetRow.affiliatePartnerId),
-                ),
-              )
-              .limit(1)
-          : Promise.resolve([]),
-        assetRow.assignedTo
-          ? db
-              .select()
-              .from(reviewers)
-              .where(
-                and(
-                  eq(reviewers.workspaceId, workspaceId),
-                  eq(reviewers.id, assetRow.assignedTo),
-                ),
-              )
-              .limit(1)
-          : Promise.resolve([]),
-      ]);
+    const [partnerRows, currentAssigneeRows] = await Promise.all([
+      assetRow.affiliatePartnerId
+        ? db
+            .select()
+            .from(affiliatePartners)
+            .where(
+              and(
+                eq(affiliatePartners.workspaceId, workspaceId),
+                eq(affiliatePartners.id, assetRow.affiliatePartnerId),
+              ),
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      assetRow.assignedTo
+        ? db
+            .select()
+            .from(reviewers)
+            .where(
+              and(
+                eq(reviewers.workspaceId, workspaceId),
+                eq(reviewers.id, assetRow.assignedTo),
+              ),
+            )
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
 
-    const prevVersion = existingVersions[existingVersions.length - 1] ?? null;
-    const nextVersionNumber = (prevVersion?.versionNumber ?? 0) + 1;
-    const newVersionId = `VER-${assetRow.assetCode}-V${nextVersionNumber}`;
     const nextFormat: ContentFormat =
       input.contentFormat ?? (assetRow.contentFormat as ContentFormat);
 
@@ -149,7 +144,7 @@ export async function POST(
 
     const partnerRow = partnerRows[0] ?? null;
 
-    // Run full deterministic/hybrid compliance analysis against live rules & rate card
+    // Run full deterministic/hybrid compliance analysis outside DB write lock
     const analysis = await runComplianceAnalysis({
       mode: 'full',
       product: assetRow.product as Product,
@@ -167,35 +162,6 @@ export async function POST(
       cookieInput: request.headers.get('cookie'),
       now,
     });
-
-    const deltaDiff: DeltaDiffResult | null = prevVersion
-      ? computeDeltaDiff(prevVersion.canonicalText, analysis.canonicalText, {
-          fromVersionNumber: prevVersion.versionNumber,
-          toVersionNumber: nextVersionNumber,
-        })
-      : null;
-
-    // Identify previous open findings resolved by this edit (rule no longer triggered in v(n+1))
-    const newFindingRuleIds = new Set(analysis.findings.map((f) => f.ruleId));
-    const prevOpenFindings = prevVersion
-      ? await db
-          .select()
-          .from(findings)
-          .where(
-            and(
-              eq(findings.workspaceId, workspaceId),
-              eq(findings.assetVersionId, prevVersion.id),
-              eq(findings.status, FindingStatus.OPEN),
-            ),
-          )
-      : [];
-
-    const resolvedFindingIds = prevOpenFindings
-      .filter((f) => !newFindingRuleIds.has(f.ruleId))
-      .map((f) => f.id);
-    const resolvedByEditRuleIds = prevOpenFindings
-      .filter((f) => !newFindingRuleIds.has(f.ruleId))
-      .map((f) => f.ruleId);
 
     const nextStatus =
       analysis.riskTier === RiskTier.TIER_2_LEGAL
@@ -226,7 +192,6 @@ export async function POST(
       ).toISOString();
     }
 
-    // Reassign reviewer if none assigned, currently OOO, or escalated to Legal without a Legal Approver
     const currentAssignee = currentAssigneeRows[0] ?? null;
     const needsReassignment =
       !currentAssignee ||
@@ -234,33 +199,82 @@ export async function POST(
       (analysis.riskTier === RiskTier.TIER_2_LEGAL &&
         currentAssignee.role !== ActorRole.LEGAL_APPROVER);
 
-    const assignedReviewer = needsReassignment
-      ? await pickLeastLoadedReviewer(db, workspaceId, analysis.riskTier)
-      : currentAssignee;
-
-    const newVersionRow = {
-      workspaceId,
-      id: newVersionId,
-      assetId: assetRow.id,
-      versionNumber: nextVersionNumber,
-      rawContent: input.rawContent,
-      canonicalText: analysis.canonicalText,
-      contentFormat: nextFormat,
-      contentSha256: analysis.contentSha256,
-      extractedClaimsJson: JSON.stringify(analysis.extractedClaims),
-      engineMode: analysis.engineMode,
-      riskScore: analysis.riskScore,
-      riskTier: analysis.riskTier,
-      rateCardSnapshotJson: analysis.rateCardUsed
-        ? JSON.stringify(analysis.rateCardUsed)
-        : null,
-      deltaSummaryJson: deltaDiff ? JSON.stringify(deltaDiff) : null,
-      securityTelemetryJson: JSON.stringify(analysis.securityTelemetry),
-      submittedBy: input.submittedBy,
-      createdAt: nowIso,
-    };
+    let createdVersionRow: AssetVersionRow | null = null;
+    let createdDeltaDiff: DeltaDiffResult | null = null;
 
     await db.transaction(async (tx) => {
+      // Read existing versions inside the write transaction to prevent concurrent version collisions
+      const existingVersions = await tx
+        .select()
+        .from(assetVersions)
+        .where(
+          and(
+            eq(assetVersions.workspaceId, workspaceId),
+            eq(assetVersions.assetId, assetRow.id),
+          ),
+        )
+        .orderBy(asc(assetVersions.versionNumber));
+
+      const prevVersion = existingVersions[existingVersions.length - 1] ?? null;
+      const nextVersionNumber = (prevVersion?.versionNumber ?? 0) + 1;
+      const newVersionId = `VER-${assetRow.assetCode}-V${nextVersionNumber}`;
+
+      const deltaDiff: DeltaDiffResult | null = prevVersion
+        ? computeDeltaDiff(prevVersion.canonicalText, analysis.canonicalText, {
+            fromVersionNumber: prevVersion.versionNumber,
+            toVersionNumber: nextVersionNumber,
+          })
+        : null;
+      createdDeltaDiff = deltaDiff;
+
+      const newFindingRuleIds = new Set(analysis.findings.map((f) => f.ruleId));
+      const prevOpenFindings = prevVersion
+        ? await tx
+            .select()
+            .from(findings)
+            .where(
+              and(
+                eq(findings.workspaceId, workspaceId),
+                eq(findings.assetVersionId, prevVersion.id),
+                eq(findings.status, FindingStatus.OPEN),
+              ),
+            )
+        : [];
+
+      const resolvedFindingIds = prevOpenFindings
+        .filter((f) => !newFindingRuleIds.has(f.ruleId))
+        .map((f) => f.id);
+      const resolvedByEditRuleIds = prevOpenFindings
+        .filter((f) => !newFindingRuleIds.has(f.ruleId))
+        .map((f) => f.ruleId);
+
+      const assignedReviewer = needsReassignment
+        ? await pickLeastLoadedReviewer(tx, workspaceId, analysis.riskTier)
+        : currentAssignee;
+
+      const newVersionRow: AssetVersionRow = {
+        workspaceId,
+        id: newVersionId,
+        assetId: assetRow.id,
+        versionNumber: nextVersionNumber,
+        rawContent: input.rawContent,
+        canonicalText: analysis.canonicalText,
+        contentFormat: nextFormat,
+        contentSha256: analysis.contentSha256,
+        extractedClaimsJson: JSON.stringify(analysis.extractedClaims),
+        engineMode: analysis.engineMode,
+        riskScore: analysis.riskScore,
+        riskTier: analysis.riskTier,
+        rateCardSnapshotJson: analysis.rateCardUsed
+          ? JSON.stringify(analysis.rateCardUsed)
+          : null,
+        deltaSummaryJson: deltaDiff ? JSON.stringify(deltaDiff) : null,
+        securityTelemetryJson: JSON.stringify(analysis.securityTelemetry),
+        submittedBy: input.submittedBy,
+        createdAt: nowIso,
+      };
+      createdVersionRow = newVersionRow;
+
       await tx.insert(assetVersions).values(newVersionRow);
 
       if (resolvedFindingIds.length > 0) {
@@ -343,9 +357,11 @@ export async function POST(
     return applyCookie(
       NextResponse.json(
         {
-          version: mapAssetVersionRowToDTO(newVersionRow),
+          version: createdVersionRow
+            ? mapAssetVersionRowToDTO(createdVersionRow)
+            : null,
           asset: updatedSummary,
-          deltaDiff,
+          deltaDiff: createdDeltaDiff,
         },
         { status: 201 },
       ),

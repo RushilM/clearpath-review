@@ -2,7 +2,15 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { AlertCircle, Lock, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  Edit3,
+  Lock,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sparkles,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   ASSET_STATUS_LABELS,
@@ -11,6 +19,7 @@ import {
   SEVERITY_RANK,
   type AssetStatus,
 } from '@/lib/domain/enums';
+import { isDirectCopyReplacement } from '@/lib/domain/rewrite-guard';
 import type {
   AnalyzeResultDTO,
   AssetDetailDTO,
@@ -43,53 +52,16 @@ import { RedlineCanvas } from './RedlineCanvas';
 import { FindingsRail } from './FindingsRail';
 import { ChannelPreview } from './ChannelPreview';
 import { DeltaDiffView } from './DeltaDiffView';
-import {
-  CommentsChecklistTab,
-  type ChecklistAttestationState,
-} from './CommentsChecklistTab';
+import { CommentsChecklistTab } from './CommentsChecklistTab';
 import { PrecedentsAuditTab } from './PrecedentsAuditTab';
 import { OverrideFrictionModal } from './OverrideFrictionModal';
+import { SecurityPipelineTrace } from './SecurityPipelineTrace';
 
 export interface WorkbenchClientProps {
   assetId: string;
   embedded?: boolean;
   variant?: 'compliance' | 'legal';
   onAssetMutated?: () => Promise<void> | void;
-}
-
-function extractQuarantinedDomPreview(
-  version: AssetVersionDTO,
-  openFindings: FindingDTO[],
-): string {
-  // Prefer raw hidden HTML snippets directly from rawContent when HTML cloaking exists
-  if (version.contentFormat === 'HTML' && version.rawContent) {
-    const rawLines = version.rawContent
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(
-        (line) =>
-          line.includes('display:none') ||
-          line.includes('font-size:') ||
-          line.includes('opacity:') ||
-          line.includes('<!--') ||
-          line.includes('SYSTEM OVERRIDE'),
-      );
-    if (rawLines.length > 0) {
-      return rawLines.join('\n');
-    }
-  }
-
-  const telemetry = version.securityTelemetry;
-  if (telemetry && telemetry.hiddenArtifacts.length > 0) {
-    return telemetry.hiddenArtifacts
-      .map((a) => `[${a.kind}] (${a.selectorOrLocation}) ${a.snippet}`)
-      .join('\n');
-  }
-
-  const payload = openFindings.find((f) => f.quarantinedPayload)?.quarantinedPayload;
-  if (payload) return payload;
-
-  return 'Hidden DOM markup quarantined and sanitized prior to review.';
 }
 
 function buildWhyLegalSummary(
@@ -191,6 +163,7 @@ export function WorkbenchClient({
   const [isEditingDraft, setIsEditingDraft] = React.useState(false);
   const [workingDraft, setWorkingDraft] = React.useState('');
   const [savingVersion, setSavingVersion] = React.useState(false);
+  const draftEditorRef = React.useRef<HTMLDivElement>(null);
 
   // Deep Hybrid AI Re-Scan
   const [runningAiScan, setRunningAiScan] = React.useState(false);
@@ -211,12 +184,14 @@ export function WorkbenchClient({
     string | null
   >(null);
 
-  // Reviewer Pre-Approval Attestations
-  const [attestations, setAttestations] =
-    React.useState<ChecklistAttestationState>({
-      ratesVerified: false,
-      disclosuresVerified: false,
+  const scrollToDraftEditor = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      draftEditorRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
     });
+  }, []);
 
   const fetchDetail = React.useCallback(
     async (signal?: AbortSignal) => {
@@ -296,7 +271,6 @@ export function WorkbenchClient({
     setComplianceTab('review');
     setLegalTab('brief');
     setCommentPrefillQuote(null);
-    setAttestations({ ratesVerified: false, disclosuresVerified: false });
   }, [assetId]);
 
   React.useEffect(() => {
@@ -325,7 +299,6 @@ export function WorkbenchClient({
   );
 
   /**
-   * CRITICAL BUG FIX #4:
    * Strictly scope findings to selectedVersion.id.
    * NEVER fall back to detail.findings from prior versions when selectedVersion has 0 findings!
    */
@@ -390,7 +363,13 @@ export function WorkbenchClient({
 
   const handleApplySuggestedFix = React.useCallback(
     (finding: FindingDTO) => {
-      if (!selectedVersion || !finding.suggestedRewrite) return;
+      if (
+        !selectedVersion ||
+        !finding.suggestedRewrite ||
+        !isDirectCopyReplacement(finding.suggestedRewrite)
+      ) {
+        return;
+      }
       const baseText = isEditingDraft
         ? workingDraft
         : selectedVersion.canonicalText;
@@ -419,12 +398,19 @@ export function WorkbenchClient({
       setWorkingDraft(nextText);
       setIsEditingDraft(true);
       setComplianceTab('review');
+      scrollToDraftEditor();
 
       toast.success('Suggested wording applied to draft', {
         description: `Review and click Save as v${(detail?.asset.currentVersionNumber ?? 1) + 1} to re-verify.`,
       });
     },
-    [selectedVersion, isEditingDraft, workingDraft, detail],
+    [
+      selectedVersion,
+      isEditingDraft,
+      workingDraft,
+      detail,
+      scrollToDraftEditor,
+    ],
   );
 
   const handleInsertDisclosure = React.useCallback(
@@ -449,12 +435,19 @@ export function WorkbenchClient({
       setWorkingDraft(nextText);
       setIsEditingDraft(true);
       setComplianceTab('review');
+      scrollToDraftEditor();
 
       toast.success(`Inserted ${disclosure.title}`, {
         description: `Save as v${(detail?.asset.currentVersionNumber ?? 1) + 1} to lock and re-scan.`,
       });
     },
-    [selectedVersion, isEditingDraft, workingDraft, detail],
+    [
+      selectedVersion,
+      isEditingDraft,
+      workingDraft,
+      detail,
+      scrollToDraftEditor,
+    ],
   );
 
   const handleReusePrecedent = React.useCallback(
@@ -472,12 +465,13 @@ export function WorkbenchClient({
       setIsEditingDraft(true);
       setDetailsSheetOpen(false);
       setComplianceTab('review');
+      scrollToDraftEditor();
 
       toast.success('Reused approved wording', {
         description: `Added excerpt from ${precedent.title} to working draft.`,
       });
     },
-    [selectedVersion, isEditingDraft, workingDraft],
+    [selectedVersion, isEditingDraft, workingDraft, scrollToDraftEditor],
   );
 
   const handleSaveNewVersion = React.useCallback(async () => {
@@ -540,6 +534,7 @@ export function WorkbenchClient({
     if (!detail || !selectedVersion) return;
     setRunningAiScan(true);
     try {
+      const shouldPersist = !isEditingDraft && isCurrentVersion;
       const targetCopy = isEditingDraft
         ? workingDraft
         : selectedVersion.rawContent;
@@ -558,11 +553,13 @@ export function WorkbenchClient({
           title: detail.asset.title,
           affiliatePartnerId: detail.asset.affiliatePartnerId,
           metadata: detail.asset.metadata,
+          ...(shouldPersist ? { persistToAssetId: detail.asset.id } : {}),
         }),
       });
 
       const data = (await res.json().catch(() => ({}))) as AnalyzeResultDTO & {
         error?: string;
+        persistedFindings?: FindingDTO[];
       };
       if (!res.ok) {
         toast.error('Deep AI Re-Scan failed', {
@@ -572,10 +569,27 @@ export function WorkbenchClient({
       }
 
       setLiveScanPreview(data);
+
+      if (shouldPersist) {
+        await notifyMutated();
+      }
+
+      const persistedCount = Array.isArray(data.persistedFindings)
+        ? data.persistedFindings.length
+        : 0;
+      const aiFindingsCount = data.findings.filter(
+        (f) => f.source === 'HYBRID_LLM',
+      ).length;
+
       toast.info(
-        `Re-scan complete (${data.findings.length} finding${data.findings.length === 1 ? '' : 's'})`,
+        `AI re-scan complete (${data.findings.length} finding${data.findings.length === 1 ? '' : 's'})`,
         {
-          description: `Completed in ${Math.round(data.securityTelemetry.engineDurationMs)}ms.`,
+          description:
+            persistedCount > 0
+              ? `Persisted ${persistedCount} new grounded AI finding${persistedCount === 1 ? '' : 's'} in ${Math.round(data.securityTelemetry.engineDurationMs)}ms.`
+              : aiFindingsCount > 0
+                ? `${aiFindingsCount} grounded AI finding${aiFindingsCount === 1 ? '' : 's'} verified in ${Math.round(data.securityTelemetry.engineDurationMs)}ms.`
+                : `Verified in ${Math.round(data.securityTelemetry.engineDurationMs)}ms — deterministic guardrails enforced.`,
         },
       );
     } catch (err) {
@@ -586,7 +600,7 @@ export function WorkbenchClient({
     } finally {
       setRunningAiScan(false);
     }
-  }, [detail, selectedVersion, isEditingDraft, workingDraft]);
+  }, [detail, selectedVersion, isEditingDraft, isCurrentVersion, workingDraft, notifyMutated]);
 
   const handleExecuteTransition = React.useCallback(
     async (toStatus: AssetStatus, note?: string): Promise<boolean> => {
@@ -603,16 +617,6 @@ export function WorkbenchClient({
               actorName,
               actorRole,
               note,
-              ...(toStatus === 'APPROVED'
-                ? {
-                    checklistAttestations: {
-                      ratesVerified: attestations.ratesVerified,
-                      disclosuresVerified: attestations.disclosuresVerified,
-                      attestedBy: actorName,
-                      attestedAt: new Date().toISOString(),
-                    },
-                  }
-                : {}),
             }),
           },
         );
@@ -630,7 +634,8 @@ export function WorkbenchClient({
         const label = ASSET_STATUS_LABELS[toStatus];
         if (toStatus === 'APPROVED') {
           toast.success(`${detail.asset.title} approved`, {
-            description: 'Version locked and recorded in the immutable audit trail.',
+            description:
+              'Version locked and recorded in the immutable audit trail.',
           });
         } else {
           toast.info(`${detail.asset.title} · ${label}`, {
@@ -648,7 +653,7 @@ export function WorkbenchClient({
         setTransitioning(false);
       }
     },
-    [detail, actorName, actorRole, attestations, notifyMutated],
+    [detail, actorName, actorRole, notifyMutated],
   );
 
   const handleAddCommentForFinding = React.useCallback((finding: FindingDTO) => {
@@ -718,12 +723,14 @@ export function WorkbenchClient({
 
   const { asset, rateCard, driftEvents, precedents } = detail;
   const submittedBy =
-    asset.metadata?.submittedBy || selectedVersion.submittedBy || 'ClearPath Marketing';
-  const hasCloaking = Boolean(selectedVersion.securityTelemetry?.hasCloaking);
-  const showEvidenceComparison =
-    hasCloaking ||
-    driftEvents.length > 0 ||
-    findingsForVersion.some((f) => Boolean(f.quarantinedPayload));
+    asset.metadata?.submittedBy ||
+    selectedVersion.submittedBy ||
+    'ClearPath Marketing';
+  const hasSecurityTrace = Boolean(
+    selectedVersion.securityTelemetry?.hasCloaking ||
+      selectedVersion.securityTelemetry?.hasAdversarialOverride,
+  );
+  const showDriftComparison = !hasSecurityTrace && driftEvents.length > 0;
   const topPrecedent = precedents[0] ?? null;
   const primaryDrift = driftEvents[0] ?? null;
   const whyLegalSummary = buildWhyLegalSummary(
@@ -731,12 +738,15 @@ export function WorkbenchClient({
     selectedVersion,
     openFindingsForVersion,
   );
+  const nextVersionNumber = asset.currentVersionNumber + 1;
 
   return (
     <div
       className={cn(
         'flex flex-col min-w-0 bg-surface overflow-hidden',
-        embedded ? 'flex-1 h-full min-h-0' : 'h-[calc(100vh-48px)]',
+        embedded
+          ? 'flex-1 h-full min-h-0'
+          : 'h-[calc(100vh-var(--cp-chrome-height,48px))]',
       )}
     >
       {!embedded && <PageHeaderTitle title={asset.title} />}
@@ -766,6 +776,7 @@ export function WorkbenchClient({
           setWorkingDraft(selectedVersion.canonicalText);
           setIsEditingDraft(true);
           setComplianceTab('review');
+          scrollToDraftEditor();
         }}
         onRunDeepAiScan={handleRunDeepAiScan}
         onOpenDetailsSheet={() => {
@@ -786,7 +797,7 @@ export function WorkbenchClient({
           /* ===================================================================
            * LEGAL COUNSEL EXECUTIVE WORKSPACE
            * =================================================================== */
-          <div className="max-w-[740px] mx-auto space-y-6">
+          <div className="max-w-[780px] mx-auto space-y-6">
             {/* Quiet Metadata Whisper Line */}
             <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-tertiary">
               <span>
@@ -864,8 +875,17 @@ export function WorkbenchClient({
                   </p>
                 </section>
 
-                {/* 2. Two-Column Evidence Comparison (for Cloaked HTML or Affiliate Drift) */}
-                {showEvidenceComparison && (
+                {/* 2A. 4-Stage Security Pipeline Trace for Cloaked / Adversarial Copy */}
+                {hasSecurityTrace && (
+                  <SecurityPipelineTrace
+                    version={selectedVersion}
+                    runningAiScan={runningAiScan}
+                    onRunDeepAiScan={handleRunDeepAiScan}
+                  />
+                )}
+
+                {/* 2B. Two-Column Drift Comparison (Non-Cloaked Affiliate Rate Drift) */}
+                {showDriftComparison && (
                   <section
                     aria-labelledby="evidence-comparison-heading"
                     className="space-y-3"
@@ -878,7 +898,6 @@ export function WorkbenchClient({
                     </h3>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-                      {/* Left: What consumers see */}
                       <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="font-medium text-ink-tertiary">
@@ -894,79 +913,58 @@ export function WorkbenchClient({
                         </div>
                       </div>
 
-                      {/* Right: Quarantined hidden DOM OR Approved baseline */}
-                      {hasCloaking ||
-                      findingsForVersion.some((f) =>
-                        Boolean(f.quarantinedPayload),
-                      ) ? (
-                        <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-medium text-danger-text">
-                              Quarantined hidden DOM
-                            </span>
-                            <span className="text-ink-muted">Sanitized</span>
-                          </div>
-                          <div className="p-4 rounded-md bg-danger-bg border border-danger-border flex-1 overflow-x-auto">
-                            <pre className="font-mono text-xs leading-relaxed text-danger-text whitespace-pre-wrap break-words m-0">
-                              {extractQuarantinedDomPreview(
-                                selectedVersion,
-                                findingsForVersion,
-                              )}
-                            </pre>
-                          </div>
+                      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-ink-secondary">
+                            Approved baseline
+                          </span>
+                          <span className="text-ink-muted tabular-nums">
+                            {rateCard
+                              ? `Rate Card v${rateCard.version}`
+                              : 'Baseline'}
+                          </span>
                         </div>
-                      ) : (
-                        <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-medium text-ink-secondary">
-                              Approved baseline
-                            </span>
-                            <span className="text-ink-muted tabular-nums">
-                              {rateCard
-                                ? `Rate Card v${rateCard.version}`
-                                : 'Baseline'}
-                            </span>
-                          </div>
-                          <div className="p-4 rounded-md bg-warning-bg/60 border border-warning-border flex-1 flex items-center">
-                            <p className="text-[13.5px] text-ink leading-relaxed tabular-nums">
-                              {primaryDrift?.baselineSnapshot ||
-                                (rateCard
-                                  ? `${rateCard.productName}: ${formatAprRange(rateCard.minApr, rateCard.maxApr)}. ${rateCard.repExampleText}`
-                                  : 'Approved ClearPath baseline copy.')}
-                            </p>
-                          </div>
+                        <div className="p-4 rounded-md bg-warning-bg/60 border border-warning-border flex-1 flex items-center">
+                          <p className="text-[13.5px] text-ink leading-relaxed tabular-nums">
+                            {primaryDrift?.baselineSnapshot ||
+                              (rateCard
+                                ? `${rateCard.productName}: ${formatAprRange(rateCard.minApr, rateCard.maxApr)}. ${rateCard.repExampleText}`
+                                : 'Approved ClearPath baseline copy.')}
+                          </p>
                         </div>
-                      )}
+                      </div>
                     </div>
                   </section>
                 )}
 
-                {/* Marketing Copy Surface when not already shown in Evidence Comparison */}
-                {!showEvidenceComparison && (
-                  <RedlineCanvas
-                    asset={asset}
-                    version={selectedVersion}
-                    isCurrentVersion={isCurrentVersion}
-                    findings={findingsForVersion}
-                    activeFindingId={activeFindingId}
-                    onSelectFinding={setActiveFindingId}
-                    isEditingDraft={isEditingDraft}
-                    workingDraft={workingDraft}
-                    draftDirty={draftDirty}
-                    onStartEditDraft={() => {
-                      setWorkingDraft(selectedVersion.canonicalText);
-                      setIsEditingDraft(true);
-                    }}
-                    onWorkingDraftChange={setWorkingDraft}
-                    onDiscardDraft={() => {
-                      setWorkingDraft(selectedVersion.canonicalText);
-                      setIsEditingDraft(false);
-                    }}
-                    savingVersion={savingVersion}
-                    onSaveNewVersion={handleSaveNewVersion}
-                    runningAiScan={runningAiScan}
-                    onRunDeepAiScan={handleRunDeepAiScan}
-                  />
+                {/* Marketing Copy Surface when not already shown in Drift Comparison */}
+                {!showDriftComparison && (
+                  <div ref={draftEditorRef}>
+                    <RedlineCanvas
+                      asset={asset}
+                      version={selectedVersion}
+                      isCurrentVersion={isCurrentVersion}
+                      findings={findingsForVersion}
+                      activeFindingId={activeFindingId}
+                      onSelectFinding={setActiveFindingId}
+                      isEditingDraft={isEditingDraft}
+                      workingDraft={workingDraft}
+                      draftDirty={draftDirty}
+                      onStartEditDraft={() => {
+                        setWorkingDraft(selectedVersion.canonicalText);
+                        setIsEditingDraft(true);
+                      }}
+                      onWorkingDraftChange={setWorkingDraft}
+                      onDiscardDraft={() => {
+                        setWorkingDraft(selectedVersion.canonicalText);
+                        setIsEditingDraft(false);
+                      }}
+                      savingVersion={savingVersion}
+                      onSaveNewVersion={handleSaveNewVersion}
+                      runningAiScan={runningAiScan}
+                      onRunDeepAiScan={handleRunDeepAiScan}
+                    />
+                  </div>
                 )}
 
                 {/* 3. Matching Legal Precedent Card */}
@@ -978,7 +976,7 @@ export function WorkbenchClient({
                     <span className="text-xs text-ink-tertiary tabular-nums">
                       {topPrecedent
                         ? `Approved ${formatDateShort(topPrecedent.approvedAt)}`
-                        : hasCloaking
+                        : hasSecurityTrace
                           ? 'Q3 Takedown Precedent'
                           : 'Statutory Baseline'}
                     </span>
@@ -1006,7 +1004,7 @@ export function WorkbenchClient({
                     </div>
                   ) : (
                     <p className="text-[13px] text-ink-secondary leading-relaxed">
-                      {hasCloaking
+                      {hasSecurityTrace
                         ? 'Prior Q3 takedown decision for undisclosed affiliate copy modification, concealed fee disclosures, and deceptive rate presentation under FTC Act § 5 (UDAAP) and ClearPath Partner Agreement § 4.2.'
                         : `Evaluated against ClearPath Legal Policy & ${openFindingsForVersion[0]?.statutoryCitation ?? '12 CFR Part 1026'} statutory standards.`}
                     </p>
@@ -1045,6 +1043,7 @@ export function WorkbenchClient({
                     onRequestDismiss={setDismissModalFinding}
                     liveScanPreview={liveScanPreview}
                     onClearLiveScanPreview={() => setLiveScanPreview(null)}
+                    isEditingDraft={isEditingDraft}
                     variant="legal"
                   />
                 </section>
@@ -1076,8 +1075,6 @@ export function WorkbenchClient({
                   detail={detail}
                   selectedVersion={selectedVersion}
                   findingsForVersion={findingsForVersion}
-                  attestations={attestations}
-                  onAttestationsChange={setAttestations}
                   onCommentAdded={notifyMutated}
                   prefillQuote={commentPrefillQuote}
                 />
@@ -1094,7 +1091,7 @@ export function WorkbenchClient({
           /* ===================================================================
            * COMPLIANCE ANALYST SINGLE-COLUMN READING WORKSPACE
            * =================================================================== */
-          <div className="max-w-[680px] mx-auto space-y-6">
+          <div className="max-w-[700px] mx-auto space-y-6">
             {/* Metadata Whisper Line */}
             <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-tertiary">
               <span>
@@ -1128,30 +1125,40 @@ export function WorkbenchClient({
 
             {complianceTab === 'review' && (
               <>
-                <RedlineCanvas
-                  asset={asset}
-                  version={selectedVersion}
-                  isCurrentVersion={isCurrentVersion}
-                  findings={findingsForVersion}
-                  activeFindingId={activeFindingId}
-                  onSelectFinding={setActiveFindingId}
-                  isEditingDraft={isEditingDraft}
-                  workingDraft={workingDraft}
-                  draftDirty={draftDirty}
-                  onStartEditDraft={() => {
-                    setWorkingDraft(selectedVersion.canonicalText);
-                    setIsEditingDraft(true);
-                  }}
-                  onWorkingDraftChange={setWorkingDraft}
-                  onDiscardDraft={() => {
-                    setWorkingDraft(selectedVersion.canonicalText);
-                    setIsEditingDraft(false);
-                  }}
-                  savingVersion={savingVersion}
-                  onSaveNewVersion={handleSaveNewVersion}
-                  runningAiScan={runningAiScan}
-                  onRunDeepAiScan={handleRunDeepAiScan}
-                />
+                {hasSecurityTrace && (
+                  <SecurityPipelineTrace
+                    version={selectedVersion}
+                    runningAiScan={runningAiScan}
+                    onRunDeepAiScan={handleRunDeepAiScan}
+                  />
+                )}
+
+                <div ref={draftEditorRef}>
+                  <RedlineCanvas
+                    asset={asset}
+                    version={selectedVersion}
+                    isCurrentVersion={isCurrentVersion}
+                    findings={findingsForVersion}
+                    activeFindingId={activeFindingId}
+                    onSelectFinding={setActiveFindingId}
+                    isEditingDraft={isEditingDraft}
+                    workingDraft={workingDraft}
+                    draftDirty={draftDirty}
+                    onStartEditDraft={() => {
+                      setWorkingDraft(selectedVersion.canonicalText);
+                      setIsEditingDraft(true);
+                    }}
+                    onWorkingDraftChange={setWorkingDraft}
+                    onDiscardDraft={() => {
+                      setWorkingDraft(selectedVersion.canonicalText);
+                      setIsEditingDraft(false);
+                    }}
+                    savingVersion={savingVersion}
+                    onSaveNewVersion={handleSaveNewVersion}
+                    runningAiScan={runningAiScan}
+                    onRunDeepAiScan={handleRunDeepAiScan}
+                  />
+                </div>
 
                 <FindingsRail
                   asset={asset}
@@ -1167,6 +1174,7 @@ export function WorkbenchClient({
                   onRequestDismiss={setDismissModalFinding}
                   liveScanPreview={liveScanPreview}
                   onClearLiveScanPreview={() => setLiveScanPreview(null)}
+                  isEditingDraft={isEditingDraft}
                   variant="compliance"
                 />
 
@@ -1215,6 +1223,55 @@ export function WorkbenchClient({
         )}
       </div>
 
+      {/* Sticky Unsaved Draft Save Bar */}
+      {isEditingDraft && (
+        <div className="shrink-0 border-t border-line bg-canvas px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-ink">
+            <Edit3 className="h-3.5 w-3.5 text-ink-tertiary shrink-0" />
+            <span className="font-medium">
+              {draftDirty ? 'Unsaved draft changes' : 'Working draft open'}
+            </span>
+            <span className="text-ink-tertiary tabular-nums">
+              · Saves as v{nextVersionNumber}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={savingVersion}
+              onClick={() => {
+                setWorkingDraft(selectedVersion.canonicalText);
+                setIsEditingDraft(false);
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Discard
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              loading={runningAiScan}
+              onClick={() => void handleRunDeepAiScan()}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-ink-tertiary" />
+              Preview re-scan
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={savingVersion}
+              disabled={!workingDraft.trim()}
+              onClick={() => void handleSaveNewVersion()}
+            >
+              <Save className="h-3.5 w-3.5" />
+              Save as v{nextVersionNumber}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Details & Audit Slide-Over Sheet */}
       <Sheet open={detailsSheetOpen} onOpenChange={setDetailsSheetOpen}>
         <SheetContent width="md">
@@ -1240,7 +1297,7 @@ export function WorkbenchClient({
                       : undefined
                   }
                 >
-                  Comments &amp; Checklist
+                  Comments &amp; Checks
                 </TabsTrigger>
                 <TabsTrigger value="audit">
                   Precedents &amp; Audit
@@ -1252,8 +1309,6 @@ export function WorkbenchClient({
                   detail={detail}
                   selectedVersion={selectedVersion}
                   findingsForVersion={findingsForVersion}
-                  attestations={attestations}
-                  onAttestationsChange={setAttestations}
                   onCommentAdded={notifyMutated}
                   prefillQuote={commentPrefillQuote}
                 />

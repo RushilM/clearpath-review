@@ -24,8 +24,8 @@ type PolicyTab = 'rules' | 'disclosures' | 'rates';
 
 function resolveTab(param: string | null): PolicyTab {
   if (param === 'disclosures') return 'disclosures';
-  if (param === 'rates' || param === 'rate-card') return 'rates';
-  return 'rules';
+  if (param === 'rules' || param === 'rulebook') return 'rules';
+  return 'rates';
 }
 
 function PolicyPageInner() {
@@ -110,7 +110,7 @@ function PolicyPageInner() {
     const resolved = resolveTab(next);
     setActiveTab(resolved);
     router.replace(
-      resolved === 'rules' ? '/policy' : `/policy?tab=${resolved}`,
+      resolved === 'rates' ? '/policy' : `/policy?tab=${resolved}`,
       { scroll: false },
     );
   };
@@ -151,8 +151,8 @@ function PolicyPageInner() {
         variant="underline"
       >
         <TabsList>
-          <TabsTrigger value="rules" badge={rules.length || undefined}>
-            Rulebook
+          <TabsTrigger value="rates" badge={rateCards.length || undefined}>
+            Live Rates
           </TabsTrigger>
           <TabsTrigger
             value="disclosures"
@@ -160,23 +160,10 @@ function PolicyPageInner() {
           >
             Disclosures
           </TabsTrigger>
-          <TabsTrigger value="rates" badge={rateCards.length || undefined}>
-            Live Rates
+          <TabsTrigger value="rules" badge={rules.length || undefined}>
+            Rulebook
           </TabsTrigger>
         </TabsList>
-
-        <TabsContent value="rules" className="pt-5">
-          <RulebookTable
-            rules={rules}
-            loading={loading}
-            canEdit={canEdit}
-            onRulesChanged={loadPolicyHub}
-          />
-        </TabsContent>
-
-        <TabsContent value="disclosures" className="pt-5">
-          <DisclosureLibrary disclosures={disclosures} loading={loading} />
-        </TabsContent>
 
         <TabsContent value="rates" className="pt-5">
           <RateCardTab
@@ -184,6 +171,19 @@ function PolicyPageInner() {
             loading={loading}
             canEdit={canEdit}
             onRateCardUpdated={loadPolicyHub}
+          />
+        </TabsContent>
+
+        <TabsContent value="disclosures" className="pt-5">
+          <DisclosureLibrary disclosures={disclosures} loading={loading} />
+        </TabsContent>
+
+        <TabsContent value="rules" className="pt-5">
+          <RulebookTable
+            rules={rules}
+            loading={loading}
+            canEdit={canEdit}
+            onRulesChanged={loadPolicyHub}
           />
         </TabsContent>
       </Tabs>

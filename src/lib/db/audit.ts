@@ -114,6 +114,69 @@ function isSeqConflictError(err: unknown): boolean {
 }
 
 /**
+ * Pure helper that precomputes a complete monotonic SHA-256 hash-chained batch
+ * of audit_events rows in memory (seq_no = 1..N) for single-INSERT seeding.
+ */
+export function buildSeededAuditRows(
+  workspaceId: string,
+  events: readonly AppendAuditEventInput[],
+): AuditEventRow[] {
+  const rows: AuditEventRow[] = [];
+  let prevHash = AUDIT_GENESIS_HASH;
+
+  for (let i = 0; i < events.length; i += 1) {
+    const input = events[i];
+    const seqNo = i + 1;
+    const createdAt = input.createdAt ?? new Date().toISOString();
+    const retentionRegime = input.retentionRegime ?? AUDIT_RETENTION_REGIME;
+    const retainUntil = computeRetainUntil(createdAt, RETENTION_MONTHS_DEFAULT);
+    const payloadJson = canonicalJson(input.payload ?? {});
+    const assetId = input.assetId ?? null;
+
+    const eventHash = computeAuditEventHash({
+      workspaceId,
+      seqNo,
+      eventType: input.eventType,
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      assetId,
+      summary: input.summary,
+      payloadJson,
+      retentionRegime,
+      retainUntil,
+      createdAt,
+      prevHash,
+    });
+
+    const row: AuditEventRow = {
+      workspaceId,
+      id: input.id ?? `aud_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      seqNo,
+      eventType: input.eventType,
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      assetId,
+      summary: input.summary,
+      payloadJson,
+      retentionRegime,
+      retainUntil,
+      prevHash,
+      eventHash,
+      createdAt,
+    };
+
+    rows.push(row);
+    prevHash = eventHash;
+  }
+
+  return rows;
+}
+
+/**
  * Appends a tamper-evident audit event with monotonic seq_no, SHA-256 chain link
  * from the workspace's previous event_hash, and 25-month retention timestamp.
  */

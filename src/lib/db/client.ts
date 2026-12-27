@@ -19,6 +19,10 @@ function ensureLocalDirForUrl(url: string): void {
   if (!url.startsWith('file:')) {
     return;
   }
+  // Never attempt to create local directories on Vercel's read-only serverless FS.
+  if (Boolean(process.env.VERCEL)) {
+    return;
+  }
   const filePath = url.slice('file:'.length).split('?')[0];
   if (!filePath || filePath === ':memory:') {
     return;
@@ -36,8 +40,15 @@ export function createDbConnection(options?: {
   url?: string;
   authToken?: string;
 }): { client: Client; db: AppDb; url: string } {
-  const url = options?.url ?? process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
-  const authToken = options?.authToken ?? process.env.DATABASE_AUTH_TOKEN;
+  const envUrl =
+    process.env.DATABASE_URL?.trim() ||
+    process.env.TURSO_DATABASE_URL?.trim();
+  const url =
+    options?.url ?? (envUrl && envUrl.length > 0 ? envUrl : DEFAULT_DATABASE_URL);
+  const envToken =
+    process.env.DATABASE_AUTH_TOKEN?.trim() ||
+    process.env.TURSO_AUTH_TOKEN?.trim();
+  const authToken = options?.authToken ?? (envToken && envToken.length > 0 ? envToken : undefined);
 
   ensureLocalDirForUrl(url);
 
@@ -360,6 +371,12 @@ export async function ensureDbSchema(
   }
 
   const initPromise = (async () => {
+    if (Boolean(process.env.VERCEL) && effectiveUrl.startsWith('file:')) {
+      throw new Error(
+        'Production database misconfiguration: DATABASE_URL is using local SQLite (file:) on Vercel\'s read-only filesystem. Configure Turso DATABASE_URL / TURSO_DATABASE_URL (libsql://...) and DATABASE_AUTH_TOKEN / TURSO_AUTH_TOKEN in Vercel environment variables.',
+      );
+    }
+
     if (effectiveUrl.startsWith('file:') && !effectiveUrl.includes(':memory:')) {
       try {
         await client.execute('PRAGMA journal_mode = WAL');

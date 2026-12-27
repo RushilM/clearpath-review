@@ -18,6 +18,7 @@ import {
   PRODUCT_LABELS,
   Product,
 } from '@/lib/domain/enums';
+import { formatDisplayPartnerUrl } from '@/lib/domain/rewrite-guard';
 import type {
   AffiliatePartnerDTO,
   AssetSummaryDTO,
@@ -61,19 +62,28 @@ interface DriftInspectorPaneProps {
   onRescanPartner: (partner: AffiliatePartnerDTO) => Promise<void>;
 }
 
+function sanitizeDisplayUrls(text: string): string {
+  return text.replace(
+    /(?:https?:\/\/[^\s/]+)?\/mock-affiliates\/([a-z0-9][a-z0-9-]{0,63})/gi,
+    (match) => formatDisplayPartnerUrl(match),
+  );
+}
+
 function buildDefaultNotice(
   drift: DriftEventDTO,
   partner: AffiliatePartnerDTO,
 ): string {
   const portalUrl = `/partner/${partner.portalToken}`;
+  const displayUrl = formatDisplayPartnerUrl(partner.monitoredUrl);
   return [
     `Compliance Remediation Notice — ${CLEARPATH_ENTITY.legalName} (${CLEARPATH_ENTITY.nmlsLabel})`,
     `Partner: ${partner.name}`,
+    ...(displayUrl ? [`Placement URL: ${displayUrl}`] : []),
     `Placement: ${drift.assetCode ?? drift.assetId} (${drift.assetTitle ?? 'Monitored Placement'})`,
     `Issue: ${DRIFT_TYPE_LABELS[drift.driftType]}`,
     '',
     `Observed drift:`,
-    drift.summary,
+    sanitizeDisplayUrls(drift.summary),
     '',
     `Required action (4-hour SLA):`,
     `1. Remove stale rates, missing disclosures, or hidden markup immediately and align with ClearPath's live rate card.`,
@@ -173,8 +183,9 @@ export function DriftInspectorPane({
       return;
     }
     setNoticeDraft(
-      activeDrift.remediationNoticeBody ||
-        buildDefaultNotice(activeDrift, partner),
+      activeDrift.remediationNoticeBody
+        ? sanitizeDisplayUrls(activeDrift.remediationNoticeBody)
+        : buildDefaultNotice(activeDrift, partner),
     );
   }, [partner, activeDrift]);
 
@@ -248,6 +259,13 @@ export function DriftInspectorPane({
         ? 'Remediation verified'
         : 'Fix link active · Not yet submitted';
 
+  const displayMonitoredUrl = partner
+    ? formatDisplayPartnerUrl(partner.monitoredUrl) || partner.domain
+    : '';
+  const partnerPortalHref = partner
+    ? `/partner/${encodeURIComponent(partner.portalToken)}`
+    : '#';
+
   return (
     <Sheet open={open && Boolean(partner)} onOpenChange={onOpenChange}>
       <SheetContent width="lg">
@@ -255,9 +273,11 @@ export function DriftInspectorPane({
           <>
             <SheetHeader className="px-6 py-4">
               <SheetTitle className="text-[16px]">{partner.name}</SheetTitle>
-              <SheetDescription className="font-mono text-[11.5px] text-ink-tertiary truncate">
-                {partner.domain}
-                {partner.monitoredUrl ? ` · ${partner.monitoredUrl}` : ''}
+              <SheetDescription
+                title={displayMonitoredUrl}
+                className="font-mono text-[11.5px] text-ink-tertiary truncate"
+              >
+                {displayMonitoredUrl}
               </SheetDescription>
             </SheetHeader>
 
@@ -395,7 +415,7 @@ export function DriftInspectorPane({
                   </div>
 
                   <p className="text-[13px] text-ink-secondary leading-relaxed">
-                    {activeDrift.summary}
+                    {sanitizeDisplayUrls(activeDrift.summary)}
                   </p>
 
                   {!hasCloaking && (
@@ -479,11 +499,21 @@ export function DriftInspectorPane({
                   </span>
                 </div>
 
-                <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="pt-2.5 border-t border-line flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={partnerPortalHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-8 px-3 rounded-md bg-primary text-surface hover:bg-primary-hover text-xs font-medium inline-flex items-center gap-1.5 transition-colors duration-100 whitespace-nowrap"
+                    >
+                      Open Partner Portal
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </Link>
+
                     <Button
                       variant="outline"
-                      size="xs"
+                      size="sm"
                       onClick={() => void handleCopyPortalLink()}
                     >
                       {copiedLink ? (
@@ -491,18 +521,8 @@ export function DriftInspectorPane({
                       ) : (
                         <Copy className="h-3.5 w-3.5 text-ink-tertiary" />
                       )}
-                      {copiedLink ? 'Copied link' : 'Copy Partner Fix Link'}
+                      {copiedLink ? 'Copied link' : 'Copy Fix Link'}
                     </Button>
-
-                    <Link
-                      href={`/partner/${encodeURIComponent(partner.portalToken)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="h-7 px-2 rounded-md border border-line bg-surface hover:bg-surface-hover text-xs font-medium text-ink inline-flex items-center gap-1 transition-colors duration-100"
-                    >
-                      Open Portal
-                      <ArrowUpRight className="h-3.5 w-3.5 text-ink-tertiary" />
-                    </Link>
                   </div>
 
                   {primaryAssetId && (

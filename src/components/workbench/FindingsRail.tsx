@@ -1,12 +1,20 @@
 'use client';
 
 import * as React from 'react';
-import { ChevronDown, ChevronRight, Plus, ShieldAlert } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
 import {
   DISMISS_RATIONALE_LABELS,
   ENGINE_MODE_LABELS,
   SEVERITY_RANK,
+  type FindingSource,
 } from '@/lib/domain/enums';
+import { isDirectCopyReplacement } from '@/lib/domain/rewrite-guard';
 import type {
   AnalyzeResultDTO,
   AssetSummaryDTO,
@@ -38,7 +46,38 @@ interface FindingsRailProps {
   onRequestDismiss: (finding: FindingDTO) => void;
   liveScanPreview: AnalyzeResultDTO | null;
   onClearLiveScanPreview: () => void;
+  isEditingDraft?: boolean;
   variant?: 'compliance' | 'legal';
+}
+
+const SOURCE_BADGE_CONFIG: Record<
+  FindingSource,
+  { label: string; className: string }
+> = {
+  DETERMINISTIC: {
+    label: 'Policy Rule',
+    className: 'bg-surface-subtle text-ink-tertiary border-line',
+  },
+  RATE_CARD_ENGINE: {
+    label: 'Rate Card',
+    className: 'bg-warning-bg text-warning-text border-warning-border',
+  },
+  DOM_SANITIZER: {
+    label: 'DOM Sanitizer',
+    className: 'bg-danger-bg text-danger-text border-danger-border',
+  },
+  HYBRID_LLM: {
+    label: 'AI Semantic',
+    className: 'bg-info-bg text-info-text border-info-border',
+  },
+  CUSTOM_RULE: {
+    label: 'Custom Rule',
+    className: 'bg-surface-subtle text-ink-secondary border-line',
+  },
+};
+
+function truncateTitle(title: string, maxLen = 30): string {
+  return title.length > maxLen ? `${title.slice(0, maxLen - 1)}…` : title;
 }
 
 export function FindingsRail({
@@ -55,6 +94,7 @@ export function FindingsRail({
   onRequestDismiss,
   liveScanPreview,
   onClearLiveScanPreview,
+  isEditingDraft = false,
   variant = 'compliance',
 }: FindingsRailProps) {
   const { actorRole, setPersona } = useWorkspace();
@@ -88,6 +128,28 @@ export function FindingsRail({
     () => versionScoped.filter((f) => f.status !== 'OPEN'),
     [versionScoped],
   );
+
+  // Surface any unsaved preview findings OR net-new findings returned by Deep AI Re-Scan
+  const previewFindingsToDisplay = React.useMemo(() => {
+    if (!liveScanPreview?.findings) return [];
+    const sorted = [...liveScanPreview.findings].sort(
+      (a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity],
+    );
+    if (isEditingDraft) {
+      return sorted;
+    }
+    const persistedKeys = new Set(
+      openFindings.map(
+        (f) => `${f.ruleId}:${(f.exactQuote ?? '').trim().toLowerCase()}`,
+      ),
+    );
+    return sorted.filter(
+      (f) =>
+        !persistedKeys.has(
+          `${f.ruleId}:${(f.exactQuote ?? '').trim().toLowerCase()}`,
+        ),
+    );
+  }, [liveScanPreview, isEditingDraft, openFindings]);
 
   React.useEffect(() => {
     if (!activeFindingId) return;
@@ -123,33 +185,87 @@ export function FindingsRail({
 
   return (
     <div className="space-y-4">
-      {/* Optional Live Deep Re-Scan Result Banner */}
+      {/* Live Deep Re-Scan / Draft Preview Results */}
       {liveScanPreview && (
-        <div className="rounded-lg border border-info-border bg-info-bg/50 px-4 py-3 space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <StatusDot
-              tone="info"
-              emphasis="semantic"
-              label={`Deep re-scan · ${ENGINE_MODE_LABELS[liveScanPreview.engineMode]}`}
-            />
+        <div className="rounded-lg border border-info-border bg-info-bg/40 overflow-hidden">
+          <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <StatusDot
+                tone="info"
+                emphasis="semantic"
+                label={`${isEditingDraft ? 'Draft preview scan' : 'Deep AI re-scan'} · ${ENGINE_MODE_LABELS[liveScanPreview.engineMode]}`}
+              />
+              <p className="text-xs text-ink-secondary tabular-nums">
+                {liveScanPreview.findings.length} finding
+                {liveScanPreview.findings.length === 1 ? '' : 's'} verified in{' '}
+                {Math.round(liveScanPreview.securityTelemetry.engineDurationMs)}
+                ms · Risk {liveScanPreview.riskScore}/100
+              </p>
+            </div>
             <button
               type="button"
               onClick={onClearLiveScanPreview}
-              className="text-xs font-medium text-ink-tertiary hover:text-ink cursor-pointer"
+              className="text-xs font-medium text-ink-tertiary hover:text-ink cursor-pointer shrink-0"
             >
               Dismiss
             </button>
           </div>
-          <p className="text-xs text-ink-secondary tabular-nums">
-            {liveScanPreview.findings.length} finding
-            {liveScanPreview.findings.length === 1 ? '' : 's'} detected in{' '}
-            {Math.round(liveScanPreview.securityTelemetry.engineDurationMs)}ms.
-          </p>
+
           {liveScanPreview.securityTelemetry.degradedFallbackReason && (
-            <p className="text-xs text-warning-text">
+            <div className="px-4 pb-3 text-xs text-warning-text">
               Fallback notice:{' '}
               {liveScanPreview.securityTelemetry.degradedFallbackReason}
-            </p>
+            </div>
+          )}
+
+          {previewFindingsToDisplay.length > 0 && (
+            <div className="border-t border-info-border/70 divide-y divide-info-border/50 bg-surface">
+              {previewFindingsToDisplay.map((pf, idx) => {
+                const badge =
+                  SOURCE_BADGE_CONFIG[pf.source] ??
+                  SOURCE_BADGE_CONFIG.DETERMINISTIC;
+                return (
+                  <div
+                    key={`${pf.ruleId}-${idx}`}
+                    className="px-4 py-3 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <StatusDot
+                          tone={getSeverityDotTone(pf.severity)}
+                          className="mt-1.5 shrink-0"
+                        />
+                        <span className="font-semibold text-ink leading-snug">
+                          {pf.title}
+                        </span>
+                      </div>
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10.5px] font-medium shrink-0',
+                          badge.className,
+                        )}
+                      >
+                        {pf.source === 'HYBRID_LLM' && (
+                          <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                        )}
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div className="pl-3.5 text-[11px] text-ink-tertiary tabular-nums">
+                      {pf.statutoryCitation}
+                    </div>
+                    {pf.exactQuote && (
+                      <div className="ml-3.5 px-2.5 py-1 rounded bg-canvas border border-line text-[11.5px] text-ink italic">
+                        &ldquo;{pf.exactQuote}&rdquo;
+                      </div>
+                    )}
+                    <p className="pl-3.5 text-ink-secondary leading-relaxed">
+                      {pf.explanation}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
@@ -185,6 +301,12 @@ export function FindingsRail({
         const requiresLegalOverride =
           (finding.severity === 'CRITICAL' || isLegalGatedAsset) &&
           actorRole !== 'LEGAL_APPROVER';
+        const sourceBadge =
+          SOURCE_BADGE_CONFIG[finding.source] ??
+          SOURCE_BADGE_CONFIG.DETERMINISTIC;
+        const canDirectApply = isDirectCopyReplacement(
+          finding.suggestedRewrite,
+        );
 
         return (
           <article
@@ -204,16 +326,29 @@ export function FindingsRail({
                 : 'border-line bg-canvas hover:border-line-strong',
             )}
           >
-            {/* Stacked Header: Row 1 Dot + Wrapped Title; Row 2 Truncated Citation with Full Tooltip */}
+            {/* Stacked Header: Row 1 Dot + Wrapped Title + Source Tag; Row 2 Truncated Citation */}
             <header className="min-w-0">
-              <div className="flex items-start gap-2.5 min-w-0">
-                <StatusDot
-                  tone={getSeverityDotTone(finding.severity)}
-                  className="mt-1.5 shrink-0"
-                />
-                <h3 className="text-[13.5px] font-semibold text-ink leading-snug break-words min-w-0 flex-1">
-                  {finding.title}
-                </h3>
+              <div className="flex items-start justify-between gap-2.5 min-w-0">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <StatusDot
+                    tone={getSeverityDotTone(finding.severity)}
+                    className="mt-1.5 shrink-0"
+                  />
+                  <h3 className="text-[13.5px] font-semibold text-ink leading-snug break-words min-w-0 flex-1">
+                    {finding.title}
+                  </h3>
+                </div>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10.5px] font-medium shrink-0 mt-0.5',
+                    sourceBadge.className,
+                  )}
+                >
+                  {finding.source === 'HYBRID_LLM' && (
+                    <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                  )}
+                  {sourceBadge.label}
+                </span>
               </div>
               <div className="pl-4 mt-0.5 min-w-0">
                 <SimpleTooltip
@@ -232,31 +367,35 @@ export function FindingsRail({
               {finding.explanation}
             </p>
 
-            {/* Quarantined Escaped HTML Payload (Strictly Plain Text) */}
-            {isCloaking && variant !== 'legal' && (
-              <div className="rounded-md border border-danger-border bg-danger-bg overflow-hidden">
-                <div className="px-3 py-1.5 border-b border-danger-border flex items-center gap-1.5 text-xs font-medium text-danger-text">
-                  <ShieldAlert className="h-3.5 w-3.5 text-danger shrink-0" />
-                  <span>Quarantined hidden DOM (escaped)</span>
+            {/* Quarantined Escaped HTML Payload (only when SecurityPipelineTrace isn't already showing it) */}
+            {isCloaking &&
+              variant !== 'legal' &&
+              !version.securityTelemetry?.hasCloaking && (
+                <div className="rounded-md border border-danger-border bg-danger-bg overflow-hidden">
+                  <div className="px-3 py-1.5 border-b border-danger-border flex items-center gap-1.5 text-xs font-medium text-danger-text">
+                    <ShieldAlert className="h-3.5 w-3.5 text-danger shrink-0" />
+                    <span>Quarantined hidden DOM (escaped)</span>
+                  </div>
+                  <pre className="p-3 text-xs leading-relaxed font-mono text-danger-text whitespace-pre-wrap break-words max-h-44 overflow-y-auto m-0">
+                    {finding.quarantinedPayload ||
+                      version.securityTelemetry?.hiddenArtifacts
+                        ?.map(
+                          (a) =>
+                            `[${a.kind}] (${a.selectorOrLocation}) ${a.snippet}`,
+                        )
+                        .join('\n') ||
+                      'Hidden DOM markup quarantined by sanitizer.'}
+                  </pre>
                 </div>
-                <pre className="p-3 text-xs leading-relaxed font-mono text-danger-text whitespace-pre-wrap break-words max-h-44 overflow-y-auto m-0">
-                  {finding.quarantinedPayload ||
-                    version.securityTelemetry?.hiddenArtifacts
-                      ?.map(
-                        (a) =>
-                          `[${a.kind}] (${a.selectorOrLocation}) ${a.snippet}`,
-                      )
-                      .join('\n') ||
-                    'Hidden DOM markup quarantined by sanitizer.'}
-                </pre>
-              </div>
-            )}
+              )}
 
-            {/* Suggested Disclosure / Rewrite Preview */}
+            {/* Suggested Copy Replacement OR Read-Only Remediation Guidance */}
             {finding.suggestedRewrite && (
               <div className="rounded-md border border-line bg-surface px-3.5 py-2.5 space-y-1">
                 <div className="text-xs font-medium text-ink-tertiary">
-                  Suggested wording
+                  {canDirectApply
+                    ? 'Suggested wording'
+                    : 'Remediation guidance'}
                 </div>
                 <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap tabular-nums">
                   {finding.suggestedRewrite}
@@ -269,17 +408,15 @@ export function FindingsRail({
               className="flex flex-wrap items-center gap-2 pt-1"
               onClick={(e) => e.stopPropagation()}
             >
-              {isCurrentVersion &&
-                variant !== 'legal' &&
-                finding.suggestedRewrite && (
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => onApplySuggestedFix(finding)}
-                  >
-                    Apply suggested wording
-                  </Button>
-                )}
+              {isCurrentVersion && variant !== 'legal' && canDirectApply && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => onApplySuggestedFix(finding)}
+                >
+                  Apply suggested wording
+                </Button>
+              )}
 
               {isCurrentVersion &&
                 variant !== 'legal' &&
@@ -297,7 +434,11 @@ export function FindingsRail({
                       }
                     }}
                   >
-                    Insert approved disclosure
+                    {recommendedDisclosure
+                      ? `Insert “${truncateTitle(recommendedDisclosure.title)}”`
+                      : pickerOpen
+                        ? 'Hide disclosures'
+                        : 'Choose disclosure ▾'}
                   </Button>
                 )}
 

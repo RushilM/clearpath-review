@@ -41,7 +41,7 @@ export async function POST(request: Request) {
       { status: 200 },
     );
     if (isNew) {
-      setWorkspaceCookie(response, workspaceId);
+      setWorkspaceCookie(response, workspaceId, request);
     }
     return response;
   } catch (err) {

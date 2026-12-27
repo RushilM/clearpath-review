@@ -1,5 +1,5 @@
-import { MyCampaignsClient } from '@/components/marketer/MyCampaignsClient';
+import { redirect } from 'next/navigation';
 
-export default function CampaignsPage() {
-  return <MyCampaignsClient />;
+export default function CampaignsRedirectPage() {
+  redirect('/submit');
 }

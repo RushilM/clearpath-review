@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { appendAuditEvent, verifyAuditChain } from '@/lib/db/audit';
+import { verifyAuditChain } from '@/lib/db/audit';
 import { createDbConnection, ensureDbSchema } from '@/lib/db/client';
 import {
   affiliatePartners,
@@ -19,7 +19,6 @@ import { resetWorkspace, seedWorkspace } from '@/lib/db/seed';
 import {
   ActorRole,
   AssetStatus,
-  AuditEventType,
   DismissRationaleCode,
   Product,
   RiskTier,
@@ -342,8 +341,8 @@ describe('Override Friction Gate & Non-Waivable Statutory Bans', () => {
   });
 });
 
-describe('Workspace Seed Isolation, Regulatory Citations & OOO Reviewer Rerouting', () => {
-  it('seeds two isolated workspaces cleanly, verifies SHA-256 chain, and handles OOO rerouting', async () => {
+describe('Workspace Seed Isolation, Regulatory Citations & Atomic Reset', () => {
+  it('seeds two isolated workspaces cleanly, verifies SHA-256 chain, and isolates mutations across reset', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clearpath-sm-'));
     const dbUrl = `file:${path.join(tmpDir, 'test.db')}`;
     const { client, db } = createDbConnection({ url: dbUrl });
@@ -379,8 +378,8 @@ describe('Workspace Seed Isolation, Regulatory Citations & OOO Reviewer Reroutin
       expect(alphaPartners).toHaveLength(4);
       expect(alphaReviewers).toHaveLength(3);
       expect(alphaRules).toHaveLength(20);
-      expect(alphaAssets).toHaveLength(14);
-      expect(alphaVersions).toHaveLength(16);
+      expect(alphaAssets).toHaveLength(16);
+      expect(alphaVersions).toHaveLength(18);
       expect(alphaDrifts).toHaveLength(3);
 
       // Non-bank late-2026 regulatory sanity check: ZERO SEC 17a-4(f), Reg G 1007, or FDIC Part 338
@@ -390,12 +389,18 @@ describe('Workspace Seed Isolation, Regulatory Citations & OOO Reviewer Reroutin
         expect(rule.statutoryCitation).not.toMatch(/Part\s*338/i);
       }
 
-      // Verify canonical affiliate slugs & portal tokens
+      // Verify canonical affiliate slugs, harmonized live domains, and portal tokens
       expect(alphaPartners.map((p) => p.slug).sort()).toEqual([
         'creditwisely-loans',
         'fastloans-review',
         'homescore-mortgage',
         'ratepulse-loans',
+      ]);
+      expect(alphaPartners.map((p) => p.domain).sort()).toEqual([
+        'creditwisely.com',
+        'fastloansreview.io',
+        'homescorecompare.com',
+        'ratepulsefinancial.com',
       ]);
       expect(alphaPartners.every((p) => p.portalToken.startsWith('tok_'))).toBe(true);
 
@@ -404,102 +409,25 @@ describe('Workspace Seed Isolation, Regulatory Citations & OOO Reviewer Reroutin
       expect(chainAlpha.valid).toBe(true);
       expect(chainAlpha.totalEvents).toBeGreaterThanOrEqual(10);
 
-      // OOO Reviewer Rerouting semantics: marking REV-MAYA OOO reroutes her active IN_REVIEW items to REV-JORDAN
-      const activeStatuses = [
-        AssetStatus.IN_REVIEW,
-        AssetStatus.ESCALATED_LEGAL,
-        AssetStatus.STALE_RATE_DRIFT,
-      ];
-      const mayaOpenBefore = await db
+      // Mutating ws_alpha must NOT disturb ws_beta
+      await db
+        .update(assets)
+        .set({ status: AssetStatus.APPROVED, updatedAt: fixedNow.toISOString() })
+        .where(and(eq(assets.workspaceId, 'ws_alpha'), eq(assets.id, 'CP-2026-001')));
+
+      const [betaCp001] = await db
         .select()
         .from(assets)
-        .where(
-          and(
-            eq(assets.workspaceId, 'ws_alpha'),
-            eq(assets.assignedTo, 'REV-MAYA'),
-            inArray(assets.status, activeStatuses),
-          ),
-        );
-      expect(mayaOpenBefore.length).toBeGreaterThanOrEqual(3);
-
-      await db.transaction(async (tx) => {
-        await tx
-          .update(reviewers)
-          .set({ isOoo: true, updatedAt: fixedNow.toISOString() })
-          .where(and(eq(reviewers.workspaceId, 'ws_alpha'), eq(reviewers.id, 'REV-MAYA')));
-
-        const [availablePeer] = await tx
-          .select()
-          .from(reviewers)
-          .where(
-            and(
-              eq(reviewers.workspaceId, 'ws_alpha'),
-              eq(reviewers.role, ActorRole.COMPLIANCE_REVIEWER),
-              eq(reviewers.isOoo, false),
-            ),
-          );
-        expect(availablePeer?.id).toBe('REV-JORDAN');
-
-        for (const item of mayaOpenBefore) {
-          await tx
-            .update(assets)
-            .set({ assignedTo: availablePeer.id, updatedAt: fixedNow.toISOString() })
-            .where(and(eq(assets.workspaceId, 'ws_alpha'), eq(assets.id, item.id)));
-        }
-
-        await appendAuditEvent(tx, 'ws_alpha', {
-          eventType: AuditEventType.REVIEWER_OOO_REROUTED,
-          actorName: 'Maya Patel',
-          actorRole: ActorRole.COMPLIANCE_REVIEWER,
-          entityType: 'REVIEWER',
-          entityId: 'REV-MAYA',
-          summary: `Rerouted ${mayaOpenBefore.length} active item(s) from Maya Patel (OOO) to Jordan Kim.`,
-          payload: {
-            fromReviewerId: 'REV-MAYA',
-            toReviewerId: 'REV-JORDAN',
-            reroutedAssetIds: mayaOpenBefore.map((a) => a.id),
-          },
-          createdAt: new Date(fixedNow.getTime() + 1000).toISOString(),
-        });
-      });
-
-      const mayaOpenAfter = await db
-        .select()
-        .from(assets)
-        .where(
-          and(
-            eq(assets.workspaceId, 'ws_alpha'),
-            eq(assets.assignedTo, 'REV-MAYA'),
-            inArray(assets.status, activeStatuses),
-          ),
-        );
-      expect(mayaOpenAfter).toHaveLength(0);
-
-      // ws_beta must remain completely unaffected!
-      const betaMayaOpen = await db
-        .select()
-        .from(assets)
-        .where(
-          and(
-            eq(assets.workspaceId, 'ws_beta'),
-            eq(assets.assignedTo, 'REV-MAYA'),
-            inArray(assets.status, activeStatuses),
-          ),
-        );
-      expect(betaMayaOpen.length).toBe(mayaOpenBefore.length);
-
-      // Hash chain remains valid after OOO reroute
-      const chainAfterOoo = await verifyAuditChain(db, 'ws_alpha');
-      expect(chainAfterOoo.valid).toBe(true);
-      expect(chainAfterOoo.totalEvents).toBe(chainAlpha.totalEvents + 1);
+        .where(and(eq(assets.workspaceId, 'ws_beta'), eq(assets.id, 'CP-2026-001')));
+      expect(betaCp001.status).toBe(AssetStatus.IN_REVIEW);
 
       // Atomic workspace reset restores ws_alpha cleanly without disturbing ws_beta
       await resetWorkspace(db, 'ws_alpha', new Date(fixedNow.getTime() + 60_000));
-      const [mayaReset] = await db
+      const [alphaCp001Reset] = await db
         .select()
-        .from(reviewers)
-        .where(and(eq(reviewers.workspaceId, 'ws_alpha'), eq(reviewers.id, 'REV-MAYA')));
-      expect(mayaReset.isOoo).toBe(false);
+        .from(assets)
+        .where(and(eq(assets.workspaceId, 'ws_alpha'), eq(assets.id, 'CP-2026-001')));
+      expect(alphaCp001Reset.status).toBe(AssetStatus.IN_REVIEW);
       expect((await verifyAuditChain(db, 'ws_alpha')).valid).toBe(true);
     } finally {
       client.close();

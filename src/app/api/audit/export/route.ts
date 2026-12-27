@@ -7,7 +7,6 @@ import {
   mapFindingRowToDTO,
 } from '@/app/api/assets/_helpers';
 import {
-  appendAuditEvent,
   mapAuditEventRowToDTO,
   verifyAuditChain,
 } from '@/lib/db/audit';
@@ -26,8 +25,6 @@ import {
 } from '@/lib/db/schema';
 import { resolveWorkspaceForRequest } from '@/lib/db/workspace';
 import {
-  ActorRole,
-  ActorRoleSchema,
   AuditEventType,
   CLEARPATH_ENTITY,
   RETENTION_MONTHS_DEFAULT,
@@ -46,13 +43,6 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const assetIdParam = searchParams.get('assetId')?.trim() || null;
     const isDownload = searchParams.get('download') === '1';
-    const shouldLogExport =
-      isDownload || searchParams.get('logExport') === '1';
-    const actorName = searchParams.get('actorName')?.trim() || 'Maya Patel';
-    const parsedRole = ActorRoleSchema.safeParse(searchParams.get('actorRole'));
-    const actorRole = parsedRole.success
-      ? parsedRole.data
-      : ActorRole.COMPLIANCE_REVIEWER;
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -107,30 +97,7 @@ export async function GET(request: Request) {
       );
     }
 
-    // Log export event BEFORE final chain verification so exported packet includes an unbroken chain
-    if (shouldLogExport) {
-      const scopedAsset = assetIdParam ? targetAssets[0] : null;
-      await appendAuditEvent(db, workspaceId, {
-        eventType: AuditEventType.EXAMINER_PACKET_EXPORTED,
-        actorName,
-        actorRole,
-        entityType: scopedAsset ? 'ASSET' : 'WORKSPACE',
-        entityId: scopedAsset ? scopedAsset.id : workspaceId,
-        assetId: scopedAsset ? scopedAsset.id : null,
-        summary: scopedAsset
-          ? `Exported Regulatory Examiner Packet for ${scopedAsset.assetCode} (${CLEARPATH_ENTITY.nmlsLabel})`
-          : `Exported Full Workspace Regulatory Examiner Packet (${targetAssets.length} assets · ${CLEARPATH_ENTITY.nmlsLabel})`,
-        payload: {
-          scope: scopedAsset ? 'SINGLE_ASSET' : 'FULL_WORKSPACE',
-          assetId: scopedAsset?.id ?? null,
-          assetCode: scopedAsset?.assetCode ?? null,
-          assetCount: targetAssets.length,
-          retentionRegime: RETENTION_REGIME_DEFAULT,
-        },
-        createdAt: nowIso,
-      });
-    }
-
+    // Strictly read-only HTTP GET — never mutates audit_events on export read/download
     const [chainVerification, auditRows] = await Promise.all([
       verifyAuditChain(db, workspaceId),
       db

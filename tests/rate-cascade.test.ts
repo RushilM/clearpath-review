@@ -27,10 +27,12 @@ import {
 } from '@/lib/domain/enums';
 import { renderMockAffiliateHtml } from '@/lib/engine/mock-affiliates';
 import {
+  evaluateRateCardDrift,
   executeRateCardCascade,
   previewRateCardCascade,
 } from '@/lib/engine/rate-card';
 import { runDeterministicRules } from '@/lib/engine/rules';
+import { buildClearPathSeed } from '@/lib/db/seed-data';
 
 describe('Live Rate-Card Blast Radius Cascade (PL 7.49% -> 7.99%)', () => {
   it('previews dry-run cleanly, executes atomic cascade flipping CP-2026-012 & CP-2026-013, and preserves SHA-256 chain', async () => {
@@ -219,5 +221,73 @@ describe('Live Rate-Card Blast Radius Cascade (PL 7.49% -> 7.99%)', () => {
       client.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('catches representative monthly payment drift ($400.66 vs $405.43) and downward single-APR drift', () => {
+    const now = new Date('2026-12-26T19:00:00.000Z');
+    const seed = buildClearPathSeed(now);
+    const plV5 = {
+      ...seed.rateCards.find((r) => r.id === 'RC-PL-FIXED')!,
+      workspaceId: 'test',
+      minApr: 7.99,
+      repMonthlyPayment: 405.43,
+      version: 5,
+      updatedBy: 'Elena',
+    };
+    const mtgLower = {
+      ...seed.rateCards.find((r) => r.id === 'RC-MTG-30FX')!,
+      workspaceId: 'test',
+      baseRate: 5.25,
+      minApr: 5.42,
+      maxApr: null,
+      repMonthlyPayment: 1794.66,
+      version: 6,
+      updatedBy: 'Elena',
+    };
+
+    // Updated APR to 7.99%, but forgot to update monthly payment ($400.66 vs $405.43)
+    const stalePaymentCopy =
+      'Example: A $20,000 loan at 7.99% APR for 60 months has 60 monthly payments of $400.66. Origination fees between 1% and 6% apply.';
+    const paymentDrift = evaluateRateCardDrift(
+      stalePaymentCopy,
+      Product.PERSONAL_LOAN,
+      plV5,
+      now,
+    );
+    expect(paymentDrift).not.toBeNull();
+    expect(paymentDrift?.finding.ruleId).toBe('RATE-DRIFT-01');
+    expect(paymentDrift?.quotedValue).toContain('400.66');
+    expect(paymentDrift?.expectedValue).toContain('405.43');
+
+    // Corrected $405.43 payment passes cleanly
+    const syncedPaymentCopy = stalePaymentCopy.replace('$400.66', '$405.43');
+    expect(
+      evaluateRateCardDrift(syncedPaymentCopy, Product.PERSONAL_LOAN, plV5, now),
+    ).toBeNull();
+
+    // Downward single-APR drift on single-rate mortgage (stale 5.92% APR vs live 5.42% APR)
+    const staleHigherMtgApr =
+      '30-year fixed purchase option at 5.92% APR. Not a commitment to lend.';
+    const mtgDrift = evaluateRateCardDrift(
+      staleHigherMtgApr,
+      Product.MORTGAGE_PREQUAL,
+      mtgLower,
+      now,
+    );
+    expect(mtgDrift).not.toBeNull();
+    expect(mtgDrift?.finding.ruleId).toBe('RATE-DRIFT-01');
+
+    // Downward "as low as" floor drift on Personal Loan (live dropped to 6.99%, ad still says "as low as 7.49% APR")
+    const plDropped = { ...plV5, minApr: 6.99, version: 6 };
+    const staleAsLowAs =
+      'ClearPath fixed personal loans as low as 7.49% APR for qualified borrowers.';
+    const floorDrift = evaluateRateCardDrift(
+      staleAsLowAs,
+      Product.PERSONAL_LOAN,
+      plDropped,
+      now,
+    );
+    expect(floorDrift).not.toBeNull();
+    expect(floorDrift?.finding.ruleId).toBe('RATE-DRIFT-01');
   });
 });

@@ -1,5 +1,5 @@
-import { PipelineBoardClient } from '@/components/board/PipelineBoardClient';
+import { redirect } from 'next/navigation';
 
-export default function BoardPage() {
-  return <PipelineBoardClient />;
+export default function BoardRedirectPage() {
+  redirect('/queue');
 }
