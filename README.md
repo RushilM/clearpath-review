@@ -1,8 +1,12 @@
 # ClearPath Review
 
+[![Live Demo](https://img.shields.io/badge/Live_Demo-clearpath--review--nine.vercel.app-10b981?style=flat-square)](https://clearpath-review-nine.vercel.app)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-RushilM%2Fclearpath--review-09090b?style=flat-square&logo=github)](https://github.com/RushilM/clearpath-review)
+[![Tests](https://img.shields.io/badge/Tests-57%2F57_Passing-10b981?style=flat-square)](#local-quick-start--verification)
+
 **Marketing Compliance OS for ClearPath Financial (`NMLS #194820`)** — replaces Excel & email compliance bottlenecks across **Personal Loans, Credit Cards, Mortgage Prequalification, and Affiliate Partners** with shift-left triage, live Rate-Card blast-radius cascades, paragraph-level delta re-review, and prompt-injection-hardened hybrid AI.
 
-> **[Live Demo URL (Vercel)](https://YOUR-LIVE-DEMO-URL.vercel.app)** *(deploy pending — swap URL on deploy)* · **[10-Slide Architecture & Design Deck (PDF)](./docs/ClearPath-Review-Deck.pdf)** · **[Local Quick Start](#local-quick-start--verification)**
+> **[Live Demo — clearpath-review-nine.vercel.app](https://clearpath-review-nine.vercel.app)** · **[GitHub Repo — RushilM/clearpath-review](https://github.com/RushilM/clearpath-review)** · **[10-Slide Architecture & Design Deck (PDF)](./docs/ClearPath-Review-Deck.pdf)** · **[Local Quick Start](#local-quick-start--verification)**
 
 ![ClearPath Review Inbox & Delta Diff](./docs/slides/hero-inbox.png)
 
@@ -25,7 +29,7 @@
 
 ---
 
-## 90-Second Self-Guided Evaluator Tour
+## Quick Self-Guided Evaluator Tour
 
 Open the app cold — **zero login wall, zero setup**. Each browser session receives an isolated SQLite/Turso workspace (`Reset Demo` in the top bar resets only your session). Follow the built-in **Quick Tour** bar at the top of the app (or click `Acting as:` in the top bar anytime):
 
