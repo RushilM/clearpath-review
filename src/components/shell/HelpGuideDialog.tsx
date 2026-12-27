@@ -39,7 +39,7 @@ export function HelpGuideDialog() {
     <Dialog open={helpGuideOpen} onOpenChange={setHelpGuideOpen}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>Shortcuts &amp; 90-second guide</DialogTitle>
+          <DialogTitle>Shortcuts &amp; quick tour</DialogTitle>
           <DialogDescription>
             Keyboard shortcuts and quick jumps across ClearPath Review.
           </DialogDescription>
@@ -58,7 +58,7 @@ export function HelpGuideDialog() {
               </TabsTrigger>
               <TabsTrigger value="explore">
                 <Compass className="h-3.5 w-3.5" />
-                90s Tour Steps
+                Quick Tour Steps
               </TabsTrigger>
             </TabsList>
 

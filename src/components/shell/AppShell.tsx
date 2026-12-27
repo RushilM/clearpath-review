@@ -302,7 +302,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setTourOpen(!tourOpen)}
               aria-pressed={tourOpen}
-              title={tourOpen ? 'Hide 90-second tour' : 'Show 90-second tour'}
+              title={tourOpen ? 'Hide quick tour' : 'Show quick tour'}
               className={cn(
                 'hidden sm:inline-flex items-center gap-1 h-7 px-2 rounded-md border text-xs font-medium transition-colors duration-100 cursor-pointer whitespace-nowrap',
                 tourOpen
@@ -314,7 +314,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="h-3.5 w-3.5 text-ink-tertiary shrink-0"
                 aria-hidden="true"
               />
-              <span>90s Tour</span>
+              <span>Quick Tour</span>
             </button>
 
             <button

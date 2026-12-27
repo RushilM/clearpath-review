@@ -165,7 +165,7 @@ export function AccountSwitcher() {
             className="h-3.5 w-3.5 text-ink-tertiary shrink-0"
             aria-hidden="true"
           />
-          <span>Show 90s Tour</span>
+          <span>Show Quick Tour</span>
         </DropdownMenuItem>
 
         <DropdownMenuItem onSelect={() => setHelpGuideOpen(true)}>

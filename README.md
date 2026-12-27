@@ -13,11 +13,11 @@
 
 | | |
 | :---: | :---: |
-| ![Slide 01 — Cover & Executive Thesis](./docs/deck-slides/slide-01.png)<br/>**01 · Cover &amp; Executive Thesis** | ![Slide 02 — Prompt Fit & Reasonable Assumptions](./docs/deck-slides/slide-02.png)<br/>**02 · Prompt Fit &amp; Reasonable Assumptions** |
-| ![Slide 03 — Key Design Choices & Trade-Offs](./docs/deck-slides/slide-03.png)<br/>**03 · Key Design Choices &amp; Trade-Offs** | ![Slide 04 — System Architecture](./docs/deck-slides/slide-04.png)<br/>**04 · System Architecture** |
-| ![Slide 05 — Shift-Left Intake & Migration](./docs/deck-slides/slide-05.png)<br/>**05 · Feature 1: Shift-Left Intake &amp; Migration** | ![Slide 06 — Risk-Tiered Inbox & Delta Diff](./docs/deck-slides/slide-06.png)<br/>**06 · Feature 2: Tier-0 Batch &amp; v1→v2 Delta Diff** |
-| ![Slide 07 — Living Rate-Card Cascade](./docs/deck-slides/slide-07.png)<br/>**07 · Feature 3: Living Rate-Card Cascade** | ![Slide 08 — PromptArmor AI Defense](./docs/deck-slides/slide-08.png)<br/>**08 · Feature 4: PromptArmor AI Defense** |
-| ![Slide 09 — Closed Affiliate Loop & Audit](./docs/deck-slides/slide-09.png)<br/>**09 · Feature 5: Closed Affiliate Loop &amp; Audit** | ![Slide 10 — Verification & Next 30 Days](./docs/deck-slides/slide-10.png)<br/>**10 · Verification, 24h Trade-Offs &amp; Next 30 Days** |
+| ![Slide 01 — Cover: ClearPath Review](./docs/deck-slides/slide-01.png)<br/>**01 · Cover — ClearPath Review** | ![Slide 02 — The Bottleneck](./docs/deck-slides/slide-02.png)<br/>**02 · The Bottleneck** |
+| ![Slide 03 — The Core Idea: Multiply Throughput](./docs/deck-slides/slide-03.png)<br/>**03 · The Core Idea — Multiply Throughput** | ![Slide 04 — 4 Key Design Choices](./docs/deck-slides/slide-04.png)<br/>**04 · 4 Key Design Choices** |
+| ![Slide 05 — Clean System Architecture](./docs/deck-slides/slide-05.png)<br/>**05 · Clean System Architecture** | ![Slide 06 — Catch Issues Before Compliance Sees Them](./docs/deck-slides/slide-06.png)<br/>**06 · Catch Issues Before Compliance Sees Them** |
+| ![Slide 07 — Approve Routine Ads in Seconds, Review Only Deltas](./docs/deck-slides/slide-07.png)<br/>**07 · Approve Routine Ads in Seconds, Review Only Deltas** | ![Slide 08 — One Rate Change, Instant Portfolio Governance](./docs/deck-slides/slide-08.png)<br/>**08 · One Rate Change, Instant Portfolio Governance** |
+| ![Slide 09 — Defending AI Against Adversarial Affiliate Copy](./docs/deck-slides/slide-09.png)<br/>**09 · Defending AI Against Adversarial Affiliate Copy** | ![Slide 10 — Closing the Affiliate Loop & What's Next](./docs/deck-slides/slide-10.png)<br/>**10 · Closing the Affiliate Loop &amp; What&rsquo;s Next** |
 
 *Prefer full-screen? Open the [10-Slide Architecture &amp; Design Deck (PDF)](./docs/ClearPath-Review-Deck.pdf).*
 
@@ -27,7 +27,7 @@
 
 ## 90-Second Self-Guided Evaluator Tour
 
-Open the app cold — **zero login wall, zero setup**. Each browser session receives an isolated SQLite/Turso workspace (`Reset Demo` in the top bar resets only your session). Follow the built-in **90s Tour** bar at the top of the app (or click `Acting as:` in the top bar anytime):
+Open the app cold — **zero login wall, zero setup**. Each browser session receives an isolated SQLite/Turso workspace (`Reset Demo` in the top bar resets only your session). Follow the built-in **Quick Tour** bar at the top of the app (or click `Acting as:` in the top bar anytime):
 
 1. **Velocity & Delta Diff (`/queue?asset=CP-2026-003`):** Cold load opens `CP-2026-003` (`v1 → v2` Debt Consolidation resubmission). Switch to **`Changes`** to see unchanged paragraphs collapsed behind `Verified in v1 — 0 changes`, then click **`Approve all`** on the green **Tier-0 Fast-Track** strip — demonstrating `12 CFR § 1026.24(d)(1)` closed-end APR-only precision (zero false positives) vs. `§ 1026.16(b)(1)` open-end `$0 annual fee` triggers.
 2. **Living Rate-Card Blast Radius (`/policy?tab=rates`):** Click **`Update Rate`** on ClearPath Fixed Personal Loan → **`Set floor to 7.99%`** → observe live `$400.66 → $405.43/mo` Reg Z amortization sync & blast-radius preview → publish. Watch live owned (`CP-2026-012`) & affiliate (`CP-2026-013`) placements flip to `Stale Rate Drift` (4-hour SLA) while **`Disclosures`** dynamically recalculate.

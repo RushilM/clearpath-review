@@ -117,9 +117,9 @@ export function CommandPalette() {
               No matching commands or assets.
             </Command.Empty>
 
-            {/* 1. 90-Second Grader Tour */}
+            {/* 1. Quick Tour */}
             <Command.Group
-              heading="90-second tour"
+              heading="Quick tour"
               className={GROUP_HEADING_CLASS}
             >
               {GRADER_TOUR_STEPS.map((step) => (
@@ -381,13 +381,13 @@ export function CommandPalette() {
               </Command.Item>
 
               <Command.Item
-                value="Show 90-Second Grader Tour"
+                value="Show Quick Tour"
                 onSelect={() => runAndClose(() => setTourOpen(true))}
                 className={ITEM_CLASS}
               >
                 <span className="flex items-center gap-2.5">
                   <Compass className="h-3.5 w-3.5 text-ink-tertiary" />
-                  <span>Show 90s Grader Tour</span>
+                  <span>Show Quick Tour</span>
                 </span>
               </Command.Item>
 

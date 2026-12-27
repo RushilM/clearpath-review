@@ -121,7 +121,7 @@ function GraderTourBarInner() {
   return (
     <div
       role="region"
-      aria-label="90-second self-guided demo tour"
+      aria-label="Quick self-guided demo tour"
       className="h-10 sticky top-12 z-20 bg-canvas border-b border-line px-4 lg:px-6 flex items-center justify-between gap-3 shrink-0"
     >
       <div className="flex items-center gap-2 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -130,7 +130,7 @@ function GraderTourBarInner() {
             className="h-3.5 w-3.5 text-ink-tertiary shrink-0"
             aria-hidden="true"
           />
-          <span>90s Tour</span>
+          <span>Quick Tour</span>
         </span>
 
         <nav aria-label="Demo tour steps" className="flex items-center gap-1">
@@ -194,7 +194,7 @@ function GraderTourBarInner() {
         <button
           type="button"
           onClick={() => setTourOpen(false)}
-          aria-label="Dismiss 90-second tour bar"
+          aria-label="Dismiss quick tour bar"
           className="h-6 w-6 rounded-md inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors duration-100 cursor-pointer"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
