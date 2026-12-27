@@ -1,359 +1,255 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
-import {
-  AlertTriangle,
-  ExternalLink,
-  Globe,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-} from 'lucide-react';
-import {
-  PARTNER_COMP_MODEL_LABELS,
-  PARTNER_RISK_RATING_LABELS,
-} from '@/lib/domain/enums';
-import type { AffiliatePartnerDTO, DriftEventDTO } from '@/lib/domain/types';
+import { Globe } from 'lucide-react';
+import { Product, PRODUCT_LABELS } from '@/lib/domain/enums';
+import type {
+  AffiliatePartnerDTO,
+  AssetSummaryDTO,
+  DriftEventDTO,
+  RateCardEntryDTO,
+} from '@/lib/domain/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  Input,
-  Select,
-} from '@/components/ui';
+import { StatusDot, type StatusDotTone } from '@/components/ui';
+
+export interface PartnerWatchlistRow {
+  partner: AffiliatePartnerDTO;
+  product: Product;
+  productLabel: string;
+  drifts: DriftEventDTO[];
+  linkedAssets: AssetSummaryDTO[];
+  rateCard: RateCardEntryDTO | null;
+}
 
 interface PartnerScorecardTableProps {
-  partners: AffiliatePartnerDTO[];
-  driftEvents: DriftEventDTO[];
-  rescanningPartnerId: string | null;
-  customUrlScanning: boolean;
-  onRescanPartner: (partner: AffiliatePartnerDTO) => Promise<void>;
-  onScanCustomUrl: (url: string, partnerId?: string) => Promise<void>;
-  onSelectPartnerDrift: (partnerId: string) => void;
+  rows: PartnerWatchlistRow[];
   selectedPartnerId: string | null;
+  onSelectPartner: (partnerId: string) => void;
 }
 
-function getScoreBarColor(score: number): string {
-  if (score >= 80) return 'bg-[#059669]';
-  if (score >= 50) return 'bg-[#D97706]';
-  return 'bg-[#DC2626]';
+function extractFirstApr(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const aprMatch = text.match(/\b(\d{1,2}\.\d{1,2})%\s*APR\b/i);
+  if (aprMatch?.[1]) return `${aprMatch[1]}%`;
+  const pctMatch = text.match(/\b(\d{1,2}\.\d{2})%/);
+  if (pctMatch?.[1]) return `${pctMatch[1]}%`;
+  return null;
 }
 
-function getScoreTextColor(score: number): string {
-  if (score >= 80) return 'text-[#047857]';
-  if (score >= 50) return 'text-[#B45309]';
-  return 'text-[#B91C1C]';
+function getDaysUntil(isoDate: string | null | undefined): number | null {
+  if (!isoDate) return null;
+  const ms = new Date(isoDate).getTime();
+  if (Number.isNaN(ms)) return null;
+  return Math.ceil((ms - Date.now()) / 86_400_000);
+}
+
+function resolvePartnerStatus(row: PartnerWatchlistRow): {
+  tone: StatusDotTone;
+  label: string;
+} {
+  const { partner, drifts, linkedAssets, rateCard } = row;
+  const activeDrifts = drifts.filter(
+    (d) => d.status === 'OPEN' || d.status === 'REMEDIATION_SENT',
+  );
+
+  const hasCloaking =
+    partner.hasCloakingFlag ||
+    activeDrifts.some(
+      (d) => d.driftType === 'CLOAKED_MARKUP' || Boolean(d.cloakingPayload),
+    );
+
+  const rateDrift = activeDrifts.find(
+    (d) => d.driftType === 'RATE_CARD_CHANGE',
+  );
+  const firstActiveDrift = activeDrifts[0] ?? null;
+
+  const observedApr =
+    extractFirstApr(rateDrift?.observedSnapshot) ??
+    extractFirstApr(rateDrift?.summary) ??
+    extractFirstApr(firstActiveDrift?.observedSnapshot) ??
+    extractFirstApr(firstActiveDrift?.summary);
+
+  const expectedMinApr =
+    rateCard?.minApr !== null && rateCard?.minApr !== undefined
+      ? `${rateCard.minApr.toFixed(2)}%`
+      : null;
+
+  const hasRateMismatch =
+    Boolean(rateDrift) ||
+    Boolean(
+      observedApr && expectedMinApr && observedApr !== expectedMinApr,
+    );
+
+  if (hasCloaking && hasRateMismatch) {
+    return { tone: 'danger', label: 'Cloaking & rate drift' };
+  }
+
+  if (hasCloaking) {
+    return { tone: 'danger', label: 'Cloaked markup' };
+  }
+
+  if (hasRateMismatch) {
+    return {
+      tone: 'warning',
+      label: observedApr ? `Stale APR (${observedApr})` : 'Stale APR',
+    };
+  }
+
+  if (activeDrifts.length > 0 && firstActiveDrift) {
+    if (firstActiveDrift.status === 'REMEDIATION_SENT') {
+      return { tone: 'warning', label: 'Takedown notice sent' };
+    }
+    if (partner.compModel === 'TIERED_PLACEMENT') {
+      return { tone: 'warning', label: 'RESPA steering risk' };
+    }
+    if (firstActiveDrift.driftType === 'DISCLOSURE_REMOVED') {
+      return { tone: 'warning', label: 'Missing disclosure' };
+    }
+    if (firstActiveDrift.driftType === 'PROMO_EXPIRED') {
+      return { tone: 'warning', label: 'Expired promotion' };
+    }
+    return { tone: 'warning', label: 'Live copy drift' };
+  }
+
+  const expiringAsset = linkedAssets.find((a) => {
+    if (a.status === 'EXPIRED' || a.status === 'EXPIRING_SOON') return true;
+    const days = getDaysUntil(a.expiresAt);
+    return days !== null && days <= 14;
+  });
+
+  if (expiringAsset) {
+    const days = getDaysUntil(expiringAsset.expiresAt);
+    if (expiringAsset.status === 'EXPIRED' || (days !== null && days <= 0)) {
+      return { tone: 'danger', label: 'Approval expired' };
+    }
+    if (days !== null) {
+      return { tone: 'warning', label: `Expiring in ${days}d` };
+    }
+    return { tone: 'warning', label: 'Expiring soon' };
+  }
+
+  return { tone: 'success', label: 'Compliant' };
 }
 
 export function PartnerScorecardTable({
-  partners,
-  driftEvents,
-  rescanningPartnerId,
-  customUrlScanning,
-  onRescanPartner,
-  onScanCustomUrl,
-  onSelectPartnerDrift,
+  rows,
   selectedPartnerId,
+  onSelectPartner,
 }: PartnerScorecardTableProps) {
-  const [showCustomScanner, setShowCustomScanner] = React.useState(false);
-  const [customUrl, setCustomUrl] = React.useState(
-    '/mock-affiliates/fastloans-review',
-  );
-  const [customPartnerId, setCustomPartnerId] = React.useState('');
-
-  // Sort "Top Offenders" first: lowest compliance score / cloaking / active drift
-  const sortedPartners = React.useMemo(() => {
-    return [...partners].sort((a, b) => {
-      if (a.hasCloakingFlag !== b.hasCloakingFlag) {
-        return a.hasCloakingFlag ? -1 : 1;
+  const sortedRows = React.useMemo(() => {
+    return [...rows].sort((a, b) => {
+      if (a.partner.hasCloakingFlag !== b.partner.hasCloakingFlag) {
+        return a.partner.hasCloakingFlag ? -1 : 1;
       }
-      if (a.complianceScore !== b.complianceScore) {
-        return a.complianceScore - b.complianceScore;
+      if (a.partner.activeDriftCount !== b.partner.activeDriftCount) {
+        return b.partner.activeDriftCount - a.partner.activeDriftCount;
       }
-      return b.activeDriftCount - a.activeDriftCount;
+      if (a.partner.complianceScore !== b.partner.complianceScore) {
+        return a.partner.complianceScore - b.partner.complianceScore;
+      }
+      return a.partner.name.localeCompare(b.partner.name);
     });
-  }, [partners]);
+  }, [rows]);
 
-  const getPartnerDriftBadge = (partner: AffiliatePartnerDTO) => {
-    const partnerDrifts = driftEvents.filter(
-      (d) =>
-        d.affiliatePartnerId === partner.id &&
-        (d.status === 'OPEN' || d.status === 'REMEDIATION_SENT'),
-    );
-
-    if (
-      partner.hasCloakingFlag ||
-      partnerDrifts.some((d) => d.driftType === 'CLOAKED_MARKUP')
-    ) {
-      return (
-        <Badge tone="rose" size="xs" dot>
-          Cloaked Markup
-        </Badge>
-      );
-    }
-    if (partner.compModel === 'TIERED_PLACEMENT' && partnerDrifts.length > 0) {
-      return (
-        <Badge tone="rose" size="xs" dot>
-          RESPA Steering
-        </Badge>
-      );
-    }
-    if (partnerDrifts.some((d) => d.driftType === 'RATE_CARD_CHANGE')) {
-      return (
-        <Badge tone="rose" size="xs" dot>
-          Stale Rate Drift
-        </Badge>
-      );
-    }
-    if (partner.activeDriftCount > 0 || partnerDrifts.length > 0) {
-      return (
-        <Badge tone="amber" size="xs" dot>
-          {Math.max(partner.activeDriftCount, partnerDrifts.length)} Open Drift
-        </Badge>
-      );
-    }
+  if (sortedRows.length === 0) {
     return (
-      <Badge tone="emerald" size="xs" dot>
-        Clean
-      </Badge>
+      <div className="px-6 py-16 text-center space-y-2">
+        <Globe className="h-5 w-5 text-ink-muted mx-auto" aria-hidden="true" />
+        <p className="text-sm font-medium text-ink">
+          No monitored affiliate partners
+        </p>
+        <p className="text-xs text-ink-tertiary">
+          Use Scan URL in the header to inspect an external publisher page.
+        </p>
+      </div>
     );
-  };
-
-  const handleCustomSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customUrl.trim()) return;
-    await onScanCustomUrl(customUrl.trim(), customPartnerId || undefined);
-  };
+  }
 
   return (
-    <Card>
-      <CardHeader className="py-3">
-        <div>
-          <CardTitle>Partner Compliance Scorecard (&ldquo;Top Offenders&rdquo;)</CardTitle>
-          <p className="text-xs text-[#64748B] mt-0.5">
-            Live health scores across ClearPath&apos;s monitored third-party
-            publishers. Click <span className="font-medium text-[#0F172A]">Re-Scan URL</span>{' '}
-            to crawl live markup and surface hidden disclosures or stale APRs.
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          size="xs"
-          onClick={() => setShowCustomScanner((prev) => !prev)}
-        >
-          <Globe className="h-3.5 w-3.5" />
-          {showCustomScanner ? 'Hide Custom URL Test' : 'Test Custom URL'}
-        </Button>
-      </CardHeader>
-
-      {showCustomScanner && (
-        <div className="px-4 py-3 bg-[#F8FAFC] border-b border-[#E2E8F0]">
-          <form
-            onSubmit={handleCustomSubmit}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <div className="flex-1 min-w-[260px]">
-              <Input
-                value={customUrl}
-                onChange={(e) => setCustomUrl(e.target.value)}
-                placeholder="/mock-affiliates/fastloans-review or https://example.com/rates"
-                className="font-mono text-xs h-8"
-                aria-label="Custom affiliate URL to scan"
-              />
-            </div>
-            <div className="w-52">
-              <Select
-                value={customPartnerId}
-                onChange={(e) => setCustomPartnerId(e.target.value)}
-                className="h-8 text-xs"
-                aria-label="Optional partner context"
-              >
-                <option value="">Auto-match partner...</option>
-                {partners.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              loading={customUrlScanning}
+    <div className="w-full overflow-x-auto bg-surface">
+      <table className="w-full border-collapse text-left">
+        <thead>
+          <tr className="border-b border-line bg-canvas">
+            <th
+              scope="col"
+              className="py-3 px-6 text-xs font-medium text-ink-tertiary"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Scan Live URL
-            </Button>
-          </form>
-          <p className="text-[11px] text-[#64748B] mt-1.5">
-            Protected by strict SSRF guard (blocks loopback, RFC1918, link-local
-            &amp; cloud metadata IPs like{' '}
-            <span className="font-mono">169.254.169.254</span>). Self-hosted{' '}
-            <span className="font-mono">/mock-affiliates/*</span> routes render
-            locally for 100% deterministic scans.
-          </p>
-        </div>
-      )}
+              Partner
+            </th>
+            <th
+              scope="col"
+              className="py-3 px-4 text-xs font-medium text-ink-tertiary"
+            >
+              Product
+            </th>
+            <th
+              scope="col"
+              className="py-3 px-4 text-xs font-medium text-ink-tertiary"
+            >
+              Status
+            </th>
+            <th
+              scope="col"
+              className="py-3 px-6 text-xs font-medium text-ink-tertiary text-right"
+            >
+              Last checked
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line-subtle">
+          {sortedRows.map((row) => {
+            const isSelected = selectedPartnerId === row.partner.id;
+            const status = resolvePartnerStatus(row);
 
-      {sortedPartners.length === 0 ? (
-        <CardContent className="py-10 text-center text-xs text-[#64748B]">
-          No affiliate partners registered in this workspace.
-        </CardContent>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                <th className="py-2.5 px-3">Partner &amp; Monitored URL</th>
-                <th className="py-2.5 px-2.5">Type &amp; Comp</th>
-                <th className="py-2.5 px-2.5">Score</th>
-                <th className="py-2.5 px-2.5">Drift Status</th>
-                <th className="py-2.5 px-2.5 whitespace-nowrap">Last Scanned</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
+            return (
+              <tr
+                key={row.partner.id}
+                role="button"
+                tabIndex={0}
+                aria-selected={isSelected}
+                onClick={() => onSelectPartner(row.partner.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectPartner(row.partner.id);
+                  }
+                }}
+                className={cn(
+                  'transition-colors duration-100 ease-out cursor-pointer focus-visible:outline-none focus-visible:bg-surface-hover',
+                  isSelected ? 'bg-surface-active' : 'hover:bg-canvas',
+                )}
+              >
+                <td
+                  className={cn(
+                    'py-3.5 px-6 text-[13.5px] font-medium text-ink whitespace-nowrap',
+                    isSelected
+                      ? 'border-l-2 border-l-primary pl-[22px]'
+                      : 'border-l-2 border-l-transparent pl-[22px]',
+                  )}
+                >
+                  {row.partner.name}
+                </td>
+                <td className="py-3.5 px-4 text-[13px] text-ink-secondary whitespace-nowrap">
+                  {PRODUCT_LABELS[row.product] ?? row.productLabel}
+                </td>
+                <td className="py-3.5 px-4 whitespace-nowrap">
+                  <StatusDot
+                    tone={status.tone}
+                    label={
+                      <span className="tabular-nums text-[13px] font-normal text-ink">
+                        {status.label}
+                      </span>
+                    }
+                  />
+                </td>
+                <td className="py-3.5 px-6 text-xs text-ink-tertiary text-right tabular-nums whitespace-nowrap">
+                  {formatRelativeTime(row.partner.lastScannedAt)}
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1F5F9] text-xs">
-              {sortedPartners.map((partner) => {
-                const isSelected = selectedPartnerId === partner.id;
-                const isRescanning = rescanningPartnerId === partner.id;
-                return (
-                  <tr
-                    key={partner.id}
-                    onClick={() => onSelectPartnerDrift(partner.id)}
-                    className={cn(
-                      'transition-colors cursor-pointer',
-                      isSelected ? 'bg-[#EFF6FF]/60' : 'hover:bg-[#F8FAFC]',
-                    )}
-                  >
-                    <td className="py-2.5 px-3">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {partner.hasCloakingFlag ? (
-                          <ShieldAlert className="h-4 w-4 text-[#DC2626] shrink-0" />
-                        ) : partner.complianceScore >= 80 ? (
-                          <ShieldCheck className="h-4 w-4 text-[#059669] shrink-0" />
-                        ) : (
-                          <AlertTriangle className="h-4 w-4 text-[#D97706] shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[#0F172A] flex items-center gap-1.5 flex-wrap">
-                            <span className="whitespace-nowrap">{partner.name}</span>
-                            <Badge
-                              tone={
-                                partner.riskRating === 'CRITICAL'
-                                  ? 'rose'
-                                  : partner.riskRating === 'HIGH'
-                                    ? 'amber'
-                                    : partner.riskRating === 'MEDIUM'
-                                      ? 'blue'
-                                      : 'emerald'
-                              }
-                              size="xs"
-                            >
-                              {PARTNER_RISK_RATING_LABELS[partner.riskRating]}
-                            </Badge>
-                          </div>
-                          <div className="font-mono text-[10.5px] text-[#64748B] truncate max-w-[210px]">
-                            {partner.monitoredUrl}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    <td className="py-2.5 px-2.5">
-                      <div className="text-[#0F172A] font-medium whitespace-nowrap">
-                        {partner.partnerType}
-                      </div>
-                      <div className="mt-0.5">
-                        <Badge
-                          tone={
-                            partner.compModel === 'TIERED_PLACEMENT'
-                              ? 'amber'
-                              : 'neutral'
-                          }
-                          size="xs"
-                        >
-                          {PARTNER_COMP_MODEL_LABELS[partner.compModel]}
-                        </Badge>
-                      </div>
-                    </td>
-
-                    <td className="py-2.5 px-2.5 min-w-[110px]">
-                      <div className="flex items-center justify-between gap-1.5 mb-1">
-                        <span
-                          className={cn(
-                            'font-mono text-xs font-bold tabular-nums',
-                            getScoreTextColor(partner.complianceScore),
-                          )}
-                        >
-                          {partner.complianceScore}/100
-                        </span>
-                        {partner.activePlacementsCount !== undefined && (
-                          <span className="text-[10.5px] text-[#64748B] tabular-nums whitespace-nowrap">
-                            {partner.activePlacementsCount} live
-                          </span>
-                        )}
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
-                        <div
-                          className={cn(
-                            'h-full rounded-full transition-all',
-                            getScoreBarColor(partner.complianceScore),
-                          )}
-                          style={{
-                            width: `${Math.max(4, Math.min(100, partner.complianceScore))}%`,
-                          }}
-                        />
-                      </div>
-                    </td>
-
-                    <td className="py-2.5 px-2.5 whitespace-nowrap">
-                      {getPartnerDriftBadge(partner)}
-                    </td>
-
-                    <td className="py-2.5 px-2.5 whitespace-nowrap font-mono text-[11px] text-[#64748B] tabular-nums">
-                      {formatRelativeTime(partner.lastScannedAt)}
-                    </td>
-
-                    <td
-                      className="py-2.5 px-3 text-right whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1.5 shrink-0">
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          loading={isRescanning}
-                          onClick={() => void onRescanPartner(partner)}
-                          className="whitespace-nowrap shrink-0"
-                        >
-                          <RefreshCw className="h-3 w-3 shrink-0" />
-                          Re-Scan
-                        </Button>
-                        <Link
-                          href={`/partner/${encodeURIComponent(partner.portalToken)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="h-7 px-2 rounded-md border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#CBD5E1] text-xs font-medium text-[#2563EB] inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-                          title={`Open scoped external Partner Compliance Portal for ${partner.name}`}
-                        >
-                          Portal
-                          <ExternalLink className="h-3 w-3 shrink-0" />
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

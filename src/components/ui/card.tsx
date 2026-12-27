@@ -7,10 +7,7 @@ export function Card({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn(
-        'bg-white border border-[#E2E8F0] rounded-lg shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
-        className,
-      )}
+      className={cn('bg-surface border border-line rounded-lg', className)}
       {...props}
     />
   );
@@ -23,7 +20,7 @@ export function CardHeader({
   return (
     <div
       className={cn(
-        'px-4 py-3 border-b border-[#E2E8F0] flex items-center justify-between gap-3',
+        'px-4 py-3 border-b border-line-subtle flex items-center justify-between gap-3',
         className,
       )}
       {...props}
@@ -38,7 +35,7 @@ export function CardTitle({
   return (
     <h3
       className={cn(
-        'text-[13.5px] font-semibold tracking-tight text-[#0F172A]',
+        'text-[14px] font-semibold tracking-[-0.01em] text-ink',
         className,
       )}
       {...props}
@@ -52,7 +49,7 @@ export function CardDescription({
 }: React.HTMLAttributes<HTMLParagraphElement>) {
   return (
     <p
-      className={cn('text-xs text-[#64748B] leading-relaxed', className)}
+      className={cn('text-xs text-ink-tertiary leading-relaxed', className)}
       {...props}
     />
   );
@@ -72,7 +69,7 @@ export function CardFooter({
   return (
     <div
       className={cn(
-        'px-4 py-3 border-t border-[#E2E8F0] bg-[#F8FAFC] rounded-b-lg flex items-center justify-between gap-2',
+        'px-4 py-3 border-t border-line-subtle bg-canvas rounded-b-lg flex items-center justify-between gap-2',
         className,
       )}
       {...props}

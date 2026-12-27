@@ -2,19 +2,13 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { ArrowRight, CalendarClock, CheckCircle2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { ArrowUpRight, CheckCircle2 } from 'lucide-react';
+import { PRODUCT_LABELS } from '@/lib/domain/enums';
 import type { AssetSummaryDTO } from '@/lib/domain/types';
-import { cn, formatDateShort } from '@/lib/utils';
-import {
-  Badge,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  ChannelBadge,
-  ProductBadge,
-  StatusBadge,
-} from '@/components/ui';
+import { formatDateShort } from '@/lib/utils';
+import { Button, StatusDot, type StatusDotTone } from '@/components/ui';
+import { useWorkspace } from '@/components/shell';
 
 interface ExpiringApprovalsTabProps {
   expiringAssets: AssetSummaryDTO[];
@@ -27,9 +21,36 @@ function getDaysRemaining(expiresAt: string | null): number | null {
   return Math.ceil((target - Date.now()) / 86_400_000);
 }
 
+function resolveExpiryStatus(asset: AssetSummaryDTO): {
+  tone: StatusDotTone;
+  label: string;
+} {
+  const days = getDaysRemaining(asset.expiresAt);
+  if (asset.status === 'EXPIRED' || (days !== null && days <= 0)) {
+    const overdue = days !== null ? Math.abs(days) : 0;
+    return {
+      tone: 'danger',
+      label: overdue > 0 ? `Expired (${overdue}d ago)` : 'Expired',
+    };
+  }
+  if (days !== null) {
+    return {
+      tone: days <= 14 ? 'warning' : 'success',
+      label: `Expiring in ${days}d`,
+    };
+  }
+  return { tone: 'warning', label: 'Expiring soon' };
+}
+
 export function ExpiringApprovalsTab({
   expiringAssets,
 }: ExpiringApprovalsTabProps) {
+  const { actorName, actorRole } = useWorkspace();
+  const [requestingId, setRequestingId] = React.useState<string | null>(null);
+  const [requestedIds, setRequestedIds] = React.useState<Set<string>>(
+    () => new Set(),
+  );
+
   const sorted = React.useMemo(() => {
     return [...expiringAssets].sort((a, b) => {
       const da = a.expiresAt ? new Date(a.expiresAt).getTime() : Infinity;
@@ -38,113 +59,174 @@ export function ExpiringApprovalsTab({
     });
   }, [expiringAssets]);
 
-  return (
-    <Card>
-      <CardHeader className="py-3">
-        <div>
-          <CardTitle>
-            Expiring &amp; Expired Promotional Approvals ({sorted.length})
-          </CardTitle>
-          <p className="text-xs text-[#64748B] mt-0.5">
-            Prevents &ldquo;approve &amp; forget&rdquo; liability by tracking
-            promotional APR expiration dates and 90-day compliance re-attestation
-            windows.
-          </p>
-        </div>
-      </CardHeader>
+  const handleRequestRenewal = async (asset: AssetSummaryDTO) => {
+    setRequestingId(asset.id);
+    try {
+      const expiryLabel = asset.expiresAt
+        ? formatDateShort(asset.expiresAt)
+        : 'upcoming window';
+      const res = await fetch(
+        `/api/assets/${encodeURIComponent(asset.id)}/comments`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            authorName: actorName,
+            authorRole: actorRole,
+            body: `Renewal re-attestation requested for ${asset.assetCode} ahead of promotional approval expiration (${expiryLabel}).`,
+          }),
+        },
+      );
 
-      {sorted.length === 0 ? (
-        <CardContent className="py-12 text-center space-y-2">
-          <CheckCircle2 className="h-6 w-6 text-[#059669] mx-auto" />
-          <div className="text-[13px] font-semibold text-[#0F172A]">
-            No expiring or expired approvals
-          </div>
-          <p className="text-xs text-[#64748B]">
-            All approved ClearPath assets are comfortably within their valid
-            promotional window.
-          </p>
-        </CardContent>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                <th className="py-2.5 px-4">Asset</th>
-                <th className="py-2.5 px-3">Product / Channel</th>
-                <th className="py-2.5 px-3">Partner / Source</th>
-                <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3">Expiration Date</th>
-                <th className="py-2.5 px-3">Window Remaining</th>
-                <th className="py-2.5 px-4 text-right">Action</th>
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          body.error || `Renewal request failed (HTTP ${res.status})`,
+        );
+      }
+
+      setRequestedIds((prev) => {
+        const next = new Set(prev);
+        next.add(asset.id);
+        return next;
+      });
+
+      toast.success('Renewal requested', {
+        description: `Logged renewal request for ${asset.assetCode} in the audit trail.`,
+      });
+    } catch (err) {
+      toast.error('Could not request renewal', {
+        description:
+          err instanceof Error ? err.message : 'Unable to record request.',
+      });
+    } finally {
+      setRequestingId(null);
+    }
+  };
+
+  if (sorted.length === 0) {
+    return (
+      <div className="px-6 py-16 text-center space-y-2 bg-surface">
+        <CheckCircle2
+          className="h-5 w-5 text-success mx-auto"
+          aria-hidden="true"
+        />
+        <p className="text-sm font-medium text-ink">
+          No expiring or expired approvals
+        </p>
+        <p className="text-xs text-ink-tertiary">
+          All approved placements are currently within their valid promotional
+          window.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full overflow-x-auto bg-surface">
+      <table className="table-fixed w-full border-collapse text-left">
+        <thead>
+          <tr className="border-b border-line bg-canvas">
+            <th
+              scope="col"
+              className="py-3 px-6 text-xs font-medium text-ink-tertiary"
+            >
+              Placement
+            </th>
+            <th
+              scope="col"
+              className="w-[128px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+            >
+              Product
+            </th>
+            <th
+              scope="col"
+              className="w-[132px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+            >
+              Partner
+            </th>
+            <th
+              scope="col"
+              className="w-[132px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+            >
+              Status
+            </th>
+            <th
+              scope="col"
+              className="w-[100px] py-3 px-4 text-xs font-medium text-ink-tertiary"
+            >
+              Expiration
+            </th>
+            <th
+              scope="col"
+              className="w-[228px] py-3 px-6 text-xs font-medium text-ink-tertiary text-right"
+            >
+              Action
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line-subtle">
+          {sorted.map((asset) => {
+            const status = resolveExpiryStatus(asset);
+            const alreadyRequested = requestedIds.has(asset.id);
+
+            return (
+              <tr
+                key={asset.id}
+                className="hover:bg-canvas transition-colors duration-100 ease-out"
+              >
+                <td className="py-3.5 px-6 min-w-0">
+                  <div className="text-[13.5px] font-medium text-ink truncate">
+                    {asset.title}
+                  </div>
+                  <div className="text-xs text-ink-tertiary tabular-nums truncate">
+                    {asset.assetCode}
+                  </div>
+                </td>
+                <td className="py-3.5 px-4 text-[13px] text-ink-secondary truncate">
+                  {PRODUCT_LABELS[asset.product]}
+                </td>
+                <td className="py-3.5 px-4 text-[13px] text-ink-secondary truncate">
+                  {asset.affiliatePartnerName || 'Internal owned'}
+                </td>
+                <td className="py-3.5 px-4 whitespace-nowrap">
+                  <StatusDot
+                    tone={status.tone}
+                    label={
+                      <span className="tabular-nums text-[13px] font-normal text-ink">
+                        {status.label}
+                      </span>
+                    }
+                  />
+                </td>
+                <td className="py-3.5 px-4 text-xs text-ink-secondary tabular-nums whitespace-nowrap">
+                  {formatDateShort(asset.expiresAt)}
+                </td>
+                <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                  <div className="inline-flex items-center justify-end gap-2">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      loading={requestingId === asset.id}
+                      disabled={alreadyRequested}
+                      onClick={() => void handleRequestRenewal(asset)}
+                    >
+                      {alreadyRequested ? 'Renewal sent' : 'Request Renewal'}
+                    </Button>
+                    <Link
+                      href={`/assets/${encodeURIComponent(asset.id)}`}
+                      className="h-7 px-2 rounded-md text-xs font-medium text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors duration-100"
+                    >
+                      View
+                      <ArrowUpRight className="h-3 w-3" />
+                    </Link>
+                  </div>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1F5F9] text-xs">
-              {sorted.map((asset) => {
-                const days = getDaysRemaining(asset.expiresAt);
-                const isExpired =
-                  asset.status === 'EXPIRED' || (days !== null && days <= 0);
-                return (
-                  <tr key={asset.id} className="hover:bg-[#F8FAFC]">
-                    <td className="py-3 px-4">
-                      <div className="font-mono text-[10.5px] text-[#64748B]">
-                        {asset.assetCode}
-                      </div>
-                      <div className="font-medium text-[#0F172A]">
-                        {asset.title}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3">
-                      <div className="flex items-center gap-1 flex-wrap">
-                        <ProductBadge product={asset.product} />
-                        <ChannelBadge channel={asset.channel} />
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 text-[#334155]">
-                      {asset.affiliatePartnerName || 'Internal Owned'}
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <StatusBadge status={asset.status} size="xs" />
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap font-mono text-[11.5px] tabular-nums text-[#334155]">
-                      {formatDateShort(asset.expiresAt)}
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      {days === null ? (
-                        <span className="text-[#94A3B8]">—</span>
-                      ) : isExpired ? (
-                        <Badge tone="rose" size="xs" mono>
-                          <CalendarClock className="h-3 w-3" />
-                          EXPIRED ({Math.abs(days)}d ago)
-                        </Badge>
-                      ) : (
-                        <Badge
-                          tone={days <= 14 ? 'amber' : 'neutral'}
-                          size="xs"
-                          mono
-                        >
-                          <CalendarClock className="h-3 w-3" />
-                          {days}d remaining
-                        </Badge>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <Link
-                        href={`/assets/${encodeURIComponent(asset.id)}`}
-                        className={cn(
-                          'inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-medium text-[#0F172A] transition-colors',
-                        )}
-                      >
-                        Open Workbench
-                        <ArrowRight className="h-3 w-3 text-[#64748B]" />
-                      </Link>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { Channel, Product } from '@/lib/domain/enums';
-import type { ChannelFields } from '@/lib/domain/types';
+import type { AssetMetadata, ChannelFields } from '@/lib/domain/types';
 
 export type SocialPlatform = 'META' | 'TIKTOK' | 'LINKEDIN' | 'X' | 'OTHER';
 
@@ -17,11 +17,10 @@ export interface ChannelDraftState {
 }
 
 export const INITIAL_CHANNEL_DRAFT: ChannelDraftState = {
-  headline: 'ClearPath Personal Loans',
-  description:
-    'Fixed rates 7.49%–24.99% APR. Check your rate online with a soft credit pull.',
+  headline: '',
+  description: '',
   displayUrl: 'clearpathfinancial.com/personal-loans',
-  emailSubject: 'Check your fixed personal loan rate in 2 minutes',
+  emailSubject: '',
   hasPhysicalAddress: true,
   hasUnsubscribeLink: true,
   smsSendHour: 14,
@@ -33,39 +32,22 @@ export const INITIAL_CHANNEL_DRAFT: ChannelDraftState = {
 export interface SamplePreset {
   id: string;
   label: string;
-  badge: string;
-  badgeTone: 'rose' | 'emerald' | 'amber';
+  description: string;
   title: string;
   product: Product;
   channel: Channel;
-  sourceType: 'INTERNAL' | 'AFFILIATE';
   rawContent: string;
   channelFields: ChannelFields;
 }
 
 export const SAMPLE_PRESETS: readonly SamplePreset[] = [
   {
-    id: 'bad-mortgage',
-    label: 'Bad Mortgage Ad',
-    badge: 'Tier 2 Trigger',
-    badgeTone: 'rose',
-    title: 'Spring Homebuyer 30-Yr Mortgage Landing Banner',
-    product: Product.MORTGAGE_PREQUAL,
-    channel: Channel.OWNED_WEB,
-    sourceType: 'INTERNAL',
-    rawContent:
-      'Get pre-approved for your dream home today! Lock in a 5.75% rate with monthly payments of just $1,896.61/mo on a $325,000 home loan. Guaranteed approval for W-2 suburban professionals — zero credit impact to apply!',
-    channelFields: { disclosurePosition: 'NONE' },
-  },
-  {
-    id: 'clean-personal-loan',
-    label: 'Clean Personal Loan Ad',
-    badge: 'Tier 0 Pass',
-    badgeTone: 'emerald',
-    title: 'Personal Loan Fixed APR Search Ad (Clean)',
+    id: 'personal-loan-search',
+    label: 'Personal Loan search ad',
+    description: 'Clean fixed-APR paid search copy',
+    title: 'Personal Loan Fixed APR Search Ad',
     product: Product.PERSONAL_LOAN,
     channel: Channel.PAID_SEARCH,
-    sourceType: 'INTERNAL',
     rawContent:
       'ClearPath Personal Loans | Fixed rates 7.49%–24.99% APR. Check your rate online with a soft credit pull.',
     channelFields: {
@@ -76,20 +58,31 @@ export const SAMPLE_PRESETS: readonly SamplePreset[] = [
     },
   },
   {
-    id: 'cc-intro-apr',
-    label: 'Credit Card Intro APR',
-    badge: 'Reg Z Open-End',
-    badgeTone: 'amber',
+    id: 'credit-card-email',
+    label: 'Credit Card intro offer email',
+    description: '0% promotional offer email draft',
     title: 'Summit Rewards Card 0% Promo Offer',
     product: Product.CREDIT_CARD,
     channel: Channel.EMAIL,
-    sourceType: 'INTERNAL',
     rawContent:
       'Enjoy 0% APR for 15 months on purchases with the ClearPath Summit Card and $0 annual fee! Earn up to 5% cash back on everyday spending. Apply now for instant approval.',
     channelFields: {
       subject: '0% APR for 15 Months — ClearPath Summit Card',
       hasPhysicalAddress: false,
       hasUnsubscribeLink: true,
+    },
+  },
+  {
+    id: 'mortgage-landing',
+    label: 'Mortgage landing page draft',
+    description: '30-year fixed mortgage hero copy',
+    title: 'Spring Homebuyer 30-Year Mortgage Landing Page',
+    product: Product.MORTGAGE_PREQUAL,
+    channel: Channel.OWNED_WEB,
+    rawContent:
+      'Get pre-approved for your dream home today! Lock in a 5.75% rate with monthly payments of just $1,896.61/mo on a $325,000 home loan. Guaranteed approval for W-2 suburban professionals — zero credit impact to apply!',
+    channelFields: {
+      disclosurePosition: 'NONE',
     },
   },
 ];
@@ -126,4 +119,40 @@ export function buildChannelFieldsPayload(
     default:
       return {};
   }
+}
+
+export function hydrateChannelDraftFromAsset(
+  channel: Channel,
+  rawContent: string,
+  metadata?: AssetMetadata | null,
+): ChannelDraftState {
+  const cf = metadata?.channelFields;
+  let headline = cf?.headline ?? '';
+  let description = cf?.description ?? '';
+
+  if (channel === Channel.PAID_SEARCH && !headline && !description && rawContent) {
+    const parts = rawContent.split('|');
+    if (parts.length >= 2) {
+      headline = (parts[0] ?? '').trim();
+      description = parts.slice(1).join('|').trim();
+    } else {
+      description = rawContent.trim();
+    }
+  }
+
+  return {
+    headline,
+    description,
+    displayUrl: cf?.displayUrl ?? INITIAL_CHANNEL_DRAFT.displayUrl,
+    emailSubject: cf?.subject ?? '',
+    hasPhysicalAddress: cf?.hasPhysicalAddress ?? true,
+    hasUnsubscribeLink: cf?.hasUnsubscribeLink ?? true,
+    smsSendHour:
+      typeof cf?.sendHourLocal === 'number'
+        ? cf.sendHourLocal
+        : INITIAL_CHANNEL_DRAFT.smsSendHour,
+    specialAdCategory: cf?.specialAdCategory ?? true,
+    socialPlatform: cf?.platform ?? 'META',
+    monitoredUrl: cf?.monitoredUrl ?? metadata?.sourceUrl ?? '',
+  };
 }

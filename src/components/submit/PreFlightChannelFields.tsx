@@ -2,12 +2,13 @@
 
 import * as React from 'react';
 import { Channel } from '@/lib/domain/enums';
+import type { AffiliatePartnerDTO } from '@/lib/domain/types';
 import { cn } from '@/lib/utils';
 import {
-  Badge,
   FieldLabel,
   Input,
   Select,
+  StatusDot,
   Switch,
   Textarea,
 } from '@/components/ui';
@@ -20,39 +21,46 @@ export interface PreFlightChannelFieldsProps {
   channel: Channel;
   draft: ChannelDraftState;
   onPatch: (patch: Partial<ChannelDraftState>) => void;
+  partners?: AffiliatePartnerDTO[];
+  affiliatePartnerId?: string;
+  onAffiliatePartnerChange?: (partnerId: string) => void;
 }
 
 export function PreFlightChannelFields({
   channel,
   draft,
   onPatch,
+  partners = [],
+  affiliatePartnerId = '',
+  onAffiliatePartnerChange,
 }: PreFlightChannelFieldsProps) {
   if (channel === Channel.PAID_SEARCH) {
     return (
-      <div className="p-3 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-[#0F172A]">
-            Paid Search Ad Constraints (Google / Bing)
+      <div className="rounded-lg border border-line bg-canvas p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-ink">
+            Paid search copy
           </span>
-          <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
-            Headline ≤30c · Desc ≤90c
+          <span className="text-xs text-ink-tertiary tabular-nums">
+            Headline up to 30 chars · Description up to 90 chars
           </span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center justify-between mb-1.5">
               <FieldLabel htmlFor="search-headline" className="mb-0">
                 Headline
               </FieldLabel>
               <span
                 className={cn(
-                  'font-mono text-[11px] tabular-nums font-medium',
+                  'text-xs tabular-nums font-medium',
                   draft.headline.length > 30
-                    ? 'text-[#DC2626]'
-                    : 'text-[#059669]',
+                    ? 'text-danger-text'
+                    : 'text-ink-tertiary',
                 )}
               >
-                {draft.headline.length}/30c
+                {draft.headline.length}/30
               </span>
             </div>
             <Input
@@ -63,6 +71,7 @@ export function PreFlightChannelFields({
               placeholder="ClearPath Personal Loans"
             />
           </div>
+
           <div>
             <FieldLabel htmlFor="search-url">Display URL</FieldLabel>
             <Input
@@ -73,20 +82,21 @@ export function PreFlightChannelFields({
             />
           </div>
         </div>
+
         <div>
-          <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center justify-between mb-1.5">
             <FieldLabel htmlFor="search-desc" className="mb-0">
-              Description Line
+              Description
             </FieldLabel>
             <span
               className={cn(
-                'font-mono text-[11px] tabular-nums font-medium',
+                'text-xs tabular-nums font-medium',
                 draft.description.length > 90
-                  ? 'text-[#DC2626]'
-                  : 'text-[#059669]',
+                  ? 'text-danger-text'
+                  : 'text-ink-tertiary',
               )}
             >
-              {draft.description.length}/90c
+              {draft.description.length}/90
             </span>
           </div>
           <Textarea
@@ -95,7 +105,8 @@ export function PreFlightChannelFields({
             value={draft.description}
             onChange={(e) => onPatch({ description: e.target.value })}
             error={draft.description.length > 90}
-            className="min-h-[60px]"
+            placeholder="Fixed rates 7.49%–24.99% APR. Check your rate online with a soft credit pull."
+            className="min-h-[68px]"
           />
         </div>
       </div>
@@ -104,33 +115,30 @@ export function PreFlightChannelFields({
 
   if (channel === Channel.EMAIL) {
     return (
-      <div className="p-3 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] space-y-2.5">
-        <span className="text-xs font-semibold text-[#0F172A] block">
-          CAN-SPAM Email Controls (15 U.S.C. § 7704)
-        </span>
+      <div className="rounded-lg border border-line bg-canvas p-4 space-y-3">
         <div>
-          <FieldLabel htmlFor="email-subject">Subject Line</FieldLabel>
+          <FieldLabel htmlFor="email-subject">Subject line</FieldLabel>
           <Input
             id="email-subject"
             value={draft.emailSubject}
             onChange={(e) => onPatch({ emailSubject: e.target.value })}
-            placeholder="Subject line checked for deceptive urgency (e.g. FINAL NOTICE)"
+            placeholder="Write a clear, accurate email subject line"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-5 pt-1">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-0.5">
           <Switch
             checked={draft.hasPhysicalAddress}
             onCheckedChange={(v) => onPatch({ hasPhysicalAddress: v })}
             tone="emerald"
             size="sm"
-            label="Includes valid ClearPath postal address"
+            label="Includes ClearPath mailing address"
           />
           <Switch
             checked={draft.hasUnsubscribeLink}
             onCheckedChange={(v) => onPatch({ hasUnsubscribeLink: v })}
             tone="emerald"
             size="sm"
-            label="Includes 1-click opt-out / unsubscribe"
+            label="Includes 1-click unsubscribe link"
           />
         </div>
       </div>
@@ -140,21 +148,26 @@ export function PreFlightChannelFields({
   if (channel === Channel.SMS) {
     const isQuietHours = draft.smsSendHour < 8 || draft.smsSendHour >= 21;
     return (
-      <div className="p-3 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-[#0F172A]">
-            TCPA &amp; FCC 26-67 SMS Controls (47 CFR § 64.1200)
+      <div className="rounded-lg border border-line bg-canvas p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-ink">
+            SMS delivery window
           </span>
-          <Badge tone={isQuietHours ? 'rose' : 'emerald'} size="xs">
-            {isQuietHours
-              ? 'Quiet Hours Violation (<8am / ≥9pm)'
-              : 'Permitted Send Window'}
-          </Badge>
+          <StatusDot
+            tone={isQuietHours ? 'danger' : 'success'}
+            emphasis={isQuietHours ? 'semantic' : 'default'}
+            label={
+              isQuietHours
+                ? 'Quiet hours (9 PM–8 AM)'
+                : 'Permitted delivery window'
+            }
+          />
         </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
           <div>
             <FieldLabel htmlFor="sms-hour">
-              Scheduled Recipient Local Hour (0–23)
+              Recipient local send hour
             </FieldLabel>
             <Select
               id="sms-hour"
@@ -166,16 +179,16 @@ export function PreFlightChannelFields({
               {Array.from({ length: 24 }, (_, hr) => {
                 const label12 =
                   hr === 0
-                    ? '12:00 AM (Quiet)'
+                    ? '12:00 AM (Quiet hours)'
                     : hr < 8
-                      ? `${hr}:00 AM (Quiet)`
+                      ? `${hr}:00 AM (Quiet hours)`
                       : hr < 12
                         ? `${hr}:00 AM`
                         : hr === 12
                           ? '12:00 PM'
                           : hr < 21
                             ? `${hr - 12}:00 PM`
-                            : `${hr - 12}:00 PM (Quiet)`;
+                            : `${hr - 12}:00 PM (Quiet hours)`;
                 return (
                   <option key={hr} value={hr}>
                     {String(hr).padStart(2, '0')}:00 — {label12}
@@ -184,11 +197,11 @@ export function PreFlightChannelFields({
               })}
             </Select>
           </div>
-          <div className="text-xs text-[#64748B] leading-relaxed">
-            Under FCC 26-67 (eff. Nov 2026), commercial SMS must include clear{' '}
-            <span className="font-mono text-[#0F172A]">Reply STOP</span> opt-out
-            and avoid recipient quiet hours (9 PM–8 AM).
-          </div>
+          <p className="text-xs text-ink-tertiary leading-relaxed">
+            Schedule messages between 8:00 AM and 9:00 PM local time and include
+            a clear <span className="font-medium text-ink">Reply STOP</span>{' '}
+            opt-out.
+          </p>
         </div>
       </div>
     );
@@ -196,24 +209,25 @@ export function PreFlightChannelFields({
 
   if (channel === Channel.PAID_SOCIAL) {
     return (
-      <div className="p-3 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="text-xs font-semibold text-[#0F172A]">
-            ECOA / Fair Housing Paid Social Guardrail
+      <div className="rounded-lg border border-line bg-canvas p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <div className="text-xs font-medium text-ink">
+            Social ad settings
           </div>
-          <p className="text-[11.5px] text-[#64748B]">
-            Credit and housing ads require Special Ad Category targeting
-            restrictions (12 CFR § 1002.4(b) &amp; Fair Housing Act).
+          <p className="text-xs text-ink-tertiary">
+            Credit and housing ads require Special Ad Category targeting to be
+            enabled.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+
+        <div className="flex flex-wrap items-center gap-3">
           <Select
             aria-label="Social platform"
             value={draft.socialPlatform}
             onChange={(e) =>
               onPatch({ socialPlatform: e.target.value as SocialPlatform })
             }
-            className="w-28 h-8 text-xs"
+            className="w-32 h-8 text-xs"
           >
             <option value="META">Meta Ads</option>
             <option value="TIKTOK">TikTok</option>
@@ -221,10 +235,12 @@ export function PreFlightChannelFields({
             <option value="X">X</option>
             <option value="OTHER">Other</option>
           </Select>
+
           <Switch
             checked={draft.specialAdCategory}
             onCheckedChange={(v) => onPatch({ specialAdCategory: v })}
             tone="emerald"
+            size="sm"
             label="Special Ad Category"
           />
         </div>
@@ -234,17 +250,36 @@ export function PreFlightChannelFields({
 
   if (channel === Channel.AFFILIATE_PAGE) {
     return (
-      <div className="p-3 rounded-md bg-[#F8FAFC] border border-[#E2E8F0]">
-        <FieldLabel htmlFor="affiliate-url">
-          Live Monitored Placement URL (Optional)
-        </FieldLabel>
-        <Input
-          id="affiliate-url"
-          value={draft.monitoredUrl}
-          onChange={(e) => onPatch({ monitoredUrl: e.target.value })}
-          placeholder="/mock-affiliates/creditwisely-loans or https://partner.example.com/rates"
-          className="font-mono text-xs"
-        />
+      <div className="rounded-lg border border-line bg-canvas p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {partners.length > 0 && onAffiliatePartnerChange && (
+          <div>
+            <FieldLabel htmlFor="affiliate-partner">Partner</FieldLabel>
+            <Select
+              id="affiliate-partner"
+              value={affiliatePartnerId}
+              onChange={(e) => onAffiliatePartnerChange(e.target.value)}
+            >
+              <option value="">Select partner...</option>
+              {partners.map((partner) => (
+                <option key={partner.id} value={partner.id}>
+                  {partner.name} ({partner.domain})
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
+
+        <div>
+          <FieldLabel htmlFor="affiliate-url">
+            Partner page URL (optional)
+          </FieldLabel>
+          <Input
+            id="affiliate-url"
+            value={draft.monitoredUrl}
+            onChange={(e) => onPatch({ monitoredUrl: e.target.value })}
+            placeholder="https://partner.example.com/rates"
+          />
+        </div>
       </div>
     );
   }

@@ -14,13 +14,13 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
       <input
         ref={ref}
         className={cn(
-          'w-full h-9 px-3 rounded-md bg-white text-[13px] text-[#0F172A] placeholder:text-[#94A3B8]',
-          'border transition-colors',
+          'w-full h-8 px-2.5 rounded-md bg-surface text-[13px] text-ink placeholder:text-ink-muted',
+          'border transition-colors duration-100 ease-out',
           error
-            ? 'border-[#DC2626] focus:border-[#DC2626]'
-            : 'border-[#E2E8F0] hover:border-[#CBD5E1] focus:border-[#2563EB]',
-          'focus:outline-none focus:ring-2 focus:ring-[#2563EB]/15',
-          'disabled:bg-[#F8FAFC] disabled:text-[#94A3B8] disabled:cursor-not-allowed',
+            ? 'border-danger focus:border-danger focus:ring-2 focus:ring-danger/15'
+            : 'border-line hover:border-line-strong focus:border-focus focus:ring-2 focus:ring-focus/15',
+          'focus:outline-none',
+          'disabled:bg-canvas disabled:text-ink-muted disabled:cursor-not-allowed',
           className,
         )}
         {...props}
@@ -40,13 +40,13 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
       <textarea
         ref={ref}
         className={cn(
-          'w-full min-h-[84px] px-3 py-2 rounded-md bg-white text-[13px] text-[#0F172A] placeholder:text-[#94A3B8] leading-relaxed',
-          'border transition-colors resize-y',
+          'w-full min-h-[84px] px-3 py-2 rounded-md bg-surface text-[13px] text-ink placeholder:text-ink-muted leading-relaxed',
+          'border transition-colors duration-100 ease-out resize-y',
           error
-            ? 'border-[#DC2626] focus:border-[#DC2626]'
-            : 'border-[#E2E8F0] hover:border-[#CBD5E1] focus:border-[#2563EB]',
-          'focus:outline-none focus:ring-2 focus:ring-[#2563EB]/15',
-          'disabled:bg-[#F8FAFC] disabled:text-[#94A3B8] disabled:cursor-not-allowed',
+            ? 'border-danger focus:border-danger focus:ring-2 focus:ring-danger/15'
+            : 'border-line hover:border-line-strong focus:border-focus focus:ring-2 focus:ring-focus/15',
+          'focus:outline-none',
+          'disabled:bg-canvas disabled:text-ink-muted disabled:cursor-not-allowed',
           className,
         )}
         {...props}
@@ -66,13 +66,13 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
       <select
         ref={ref}
         className={cn(
-          'w-full h-9 pl-3 pr-3 rounded-md bg-white text-[13px] text-[#0F172A] cursor-pointer',
-          'border transition-colors',
+          'w-full h-8 pl-2.5 pr-7 rounded-md bg-surface text-[13px] text-ink cursor-pointer',
+          'border transition-colors duration-100 ease-out',
           error
-            ? 'border-[#DC2626] focus:border-[#DC2626]'
-            : 'border-[#E2E8F0] hover:border-[#CBD5E1] focus:border-[#2563EB]',
-          'focus:outline-none focus:ring-2 focus:ring-[#2563EB]/15',
-          'disabled:bg-[#F8FAFC] disabled:text-[#94A3B8] disabled:cursor-not-allowed',
+            ? 'border-danger focus:border-danger focus:ring-2 focus:ring-danger/15'
+            : 'border-line hover:border-line-strong focus:border-focus focus:ring-2 focus:ring-focus/15',
+          'focus:outline-none',
+          'disabled:bg-canvas disabled:text-ink-muted disabled:cursor-not-allowed',
           className,
         )}
         {...props}
@@ -92,14 +92,14 @@ export function FieldLabel({
   return (
     <label
       className={cn(
-        'block text-xs font-medium text-[#334155] mb-1',
+        'block text-xs font-medium text-ink-secondary mb-1.5',
         className,
       )}
       {...props}
     >
       {children}
       {required && (
-        <span className="text-[#DC2626] ml-0.5" aria-hidden="true">
+        <span className="text-danger ml-0.5" aria-hidden="true">
           *
         </span>
       )}

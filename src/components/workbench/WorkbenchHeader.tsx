@@ -1,33 +1,29 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
+  Edit3,
+  ExternalLink,
   FileCheck2,
-  Globe,
-  Lock,
-  MessageSquareWarning,
+  FileSearch,
+  MoreHorizontal,
   Scale,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import type { AssetStatus } from '@/lib/domain/enums';
 import { validateAssetTransition } from '@/lib/domain/state-machine';
-import type { AssetDetailDTO, AssetVersionDTO } from '@/lib/domain/types';
+import type {
+  AssetDetailDTO,
+  AssetVersionDTO,
+  FindingDTO,
+} from '@/lib/domain/types';
 import { cn } from '@/lib/utils';
 import {
-  Badge,
-  ChannelBadge,
-  ProductBadge,
-  RiskTierBadge,
-  StatusBadge,
-} from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
+  Button,
   Dialog,
   DialogBody,
   DialogContent,
@@ -35,25 +31,44 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { FieldLabel, Textarea } from '@/components/ui/input';
-import { useToast } from '@/components/ui/toast';
-import { useWorkspace } from '@/components/shell/WorkspaceProvider';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  FieldLabel,
+  StatusDot,
+  Textarea,
+} from '@/components/ui';
+import { useWorkspace } from '@/components/shell';
+
+export type ComplianceViewTab = 'review' | 'changes' | 'preview';
+export type LegalViewTab = 'brief' | 'changes' | 'preview' | 'activity';
 
 interface WorkbenchHeaderProps {
   detail: AssetDetailDTO;
-  selectedVersion: AssetVersionDTO | null;
+  selectedVersion: AssetVersionDTO;
   onSelectVersion: (versionId: string) => void;
-  prevAssetId: string | null;
-  nextAssetId: string | null;
-  onNavigateAsset: (assetId: string) => void;
+  variant: 'compliance' | 'legal';
+  embedded: boolean;
+  activeTab: ComplianceViewTab;
+  onTabChange: (tab: ComplianceViewTab) => void;
+  legalTab: LegalViewTab;
+  onLegalTabChange: (tab: LegalViewTab) => void;
+  openFindings: FindingDTO[];
   openCriticalCount: number;
   hasCriticalOverride: boolean;
   transitioning: boolean;
+  runningAiScan: boolean;
   onExecuteTransition: (
     toStatus: AssetStatus,
     note?: string,
   ) => Promise<boolean>;
+  onStartEditDraft: () => void;
+  onRunDeepAiScan: () => Promise<void>;
+  onOpenDetailsSheet: () => void;
+  onOpenLegalOverride: () => void;
 }
 
 interface PendingDecision {
@@ -61,7 +76,7 @@ interface PendingDecision {
   title: string;
   description: string;
   confirmLabel: string;
-  confirmVariant: 'primary' | 'destructive' | 'success' | 'outline';
+  confirmVariant: 'primary' | 'danger';
   placeholder: string;
 }
 
@@ -69,29 +84,39 @@ export function WorkbenchHeader({
   detail,
   selectedVersion,
   onSelectVersion,
-  prevAssetId,
-  nextAssetId,
-  onNavigateAsset,
+  variant,
+  embedded,
+  activeTab,
+  onTabChange,
+  legalTab,
+  onLegalTabChange,
+  openFindings,
   openCriticalCount,
   hasCriticalOverride,
   transitioning,
+  runningAiScan,
   onExecuteTransition,
+  onStartEditDraft,
+  onRunDeepAiScan,
+  onOpenDetailsSheet,
+  onOpenLegalOverride,
 }: WorkbenchHeaderProps) {
+  const router = useRouter();
   const { actorRole, personaProfile, setPersona } = useWorkspace();
-  const { toast } = useToast();
 
   const [pendingDecision, setPendingDecision] =
     React.useState<PendingDecision | null>(null);
   const [decisionNote, setDecisionNote] = React.useState('');
 
-  const { asset, versions } = detail;
+  const { asset, versions, rateCard } = detail;
   const sortedVersions = React.useMemo(
-    () => [...versions].sort((a, b) => a.versionNumber - b.versionNumber),
+    () => [...versions].sort((a, b) => b.versionNumber - a.versionNumber),
     [versions],
   );
 
   const isViewingCurrentVersion =
-    !selectedVersion || selectedVersion.id === asset.currentVersionId;
+    selectedVersion.id === asset.currentVersionId;
+  const hasCloaking = Boolean(selectedVersion.securityTelemetry?.hasCloaking);
 
   const approveCheck = validateAssetTransition({
     fromStatus: asset.status,
@@ -133,48 +158,10 @@ export function WorkbenchHeader({
     approveCheck.code === 'LEGAL_APPROVAL_REQUIRED' ||
     (asset.status === 'ESCALATED_LEGAL' && actorRole !== 'LEGAL_APPROVER');
 
-  const handleApproveClick = async () => {
-    if (!approveCheck.allowed) {
-      if (legalRequiredForApprove) {
-        toast({
-          title: 'Legal Approver role required',
-          description:
-            'Tier-2 Legal Escalation assets and assets with Critical overrides can only be approved by Legal Counsel (Elena Vance, Esq.).',
-          variant: 'warning',
-          durationMs: 6000,
-          action: {
-            label: 'Switch to Legal persona',
-            onClick: () => setPersona('LEGAL_APPROVER'),
-          },
-        });
-        return;
-      }
-
-      if (approveCheck.code === 'ROLE_FORBIDDEN') {
-        toast({
-          title: 'Reviewer role required to approve',
-          description: `Acting as ${personaProfile.shortLabel}. Switch to Compliance or Legal to approve this version.`,
-          variant: 'warning',
-          action: {
-            label: 'Switch to Compliance',
-            onClick: () => setPersona('COMPLIANCE_REVIEWER'),
-          },
-        });
-        return;
-      }
-
-      toast({
-        title: 'Cannot approve version yet',
-        description:
-          approveCheck.reason ||
-          'Resolve open Critical findings before approving.',
-        variant: 'error',
-      });
-      return;
-    }
-
-    await onExecuteTransition('APPROVED');
-  };
+  const isTakedownCandidate =
+    asset.channel === 'AFFILIATE_PAGE' ||
+    hasCloaking ||
+    asset.status === 'STALE_RATE_DRIFT';
 
   const openDecisionDialog = (config: PendingDecision) => {
     setDecisionNote('');
@@ -193,290 +180,423 @@ export function WorkbenchHeader({
     }
   };
 
+  const handleApproveClick = async () => {
+    if (!approveCheck.allowed) {
+      if (legalRequiredForApprove) {
+        toast.warning('Legal Counsel approval required', {
+          description:
+            'High-risk escalations and critical overrides must be signed off by Legal Counsel.',
+          action: {
+            label: 'Switch to Legal',
+            onClick: () =>
+              setPersona('LEGAL_APPROVER', { stayOnCurrentPage: true }),
+          },
+        });
+        return;
+      }
+
+      if (approveCheck.code === 'ROLE_FORBIDDEN') {
+        toast.warning('Reviewer role required', {
+          description: `Currently acting as ${personaProfile.fullLabel}. Switch to Compliance or Legal to approve.`,
+          action: {
+            label: 'Switch to Compliance',
+            onClick: () =>
+              setPersona('COMPLIANCE_REVIEWER', { stayOnCurrentPage: true }),
+          },
+        });
+        return;
+      }
+
+      toast.error('Cannot approve yet', {
+        description:
+          approveCheck.reason ||
+          'Resolve or override open critical findings before approving.',
+      });
+      return;
+    }
+
+    await onExecuteTransition('APPROVED');
+  };
+
+  const handleLegalOverrideClick = () => {
+    if (openFindings.length > 0) {
+      onOpenLegalOverride();
+      return;
+    }
+    void handleApproveClick();
+  };
+
+  const openRequestRevisionDialog = () =>
+    openDecisionDialog({
+      toStatus: 'CHANGES_REQUESTED',
+      title: 'Request revision',
+      description:
+        'Returns this campaign to the submitter and pauses the compliance SLA clock until a revised version is submitted.',
+      confirmLabel: 'Request Revision',
+      confirmVariant: 'primary',
+      placeholder:
+        'Describe the exact wording edits, updated rates, or disclosures required...',
+    });
+
+  const openRejectDialog = (isTakedown: boolean) =>
+    openDecisionDialog({
+      toStatus: 'REJECTED',
+      title: isTakedown ? 'Reject & issue takedown' : 'Reject asset',
+      description: isTakedown
+        ? 'Rejects the live placement, records a formal takedown disposition, and logs the decision to the 25-month audit trail.'
+        : 'Formally rejects this submission and records the disposition in the immutable audit trail.',
+      confirmLabel: isTakedown ? 'Reject & Issue Takedown' : 'Reject',
+      confirmVariant: 'danger',
+      placeholder:
+        'Document the statutory basis for rejection or partner takedown...',
+    });
+
+  const openEscalateDialog = () =>
+    openDecisionDialog({
+      toStatus: 'ESCALATED_LEGAL',
+      title: 'Escalate to Legal Counsel',
+      description:
+        'Routes this submission to Elena Vance, Esq. for legal review, statutory interpretation, or critical override evaluation.',
+      confirmLabel: 'Escalate to Legal',
+      confirmVariant: 'primary',
+      placeholder:
+        'Summarize the legal question or regulatory exposure for Legal Counsel...',
+    });
+
+  const legalSeverity = React.useMemo(() => {
+    if (asset.status === 'APPROVED') {
+      return { tone: 'success' as const, label: 'Approved' };
+    }
+    if (hasCloaking || openCriticalCount > 0 || asset.slaBreached) {
+      return { tone: 'danger' as const, label: 'High severity' };
+    }
+    return { tone: 'warning' as const, label: 'Elevated risk' };
+  }, [asset.status, asset.slaBreached, hasCloaking, openCriticalCount]);
+
   return (
     <>
-      <header className="sticky top-[52px] z-20 bg-white/95 backdrop-blur border-b border-[#E2E8F0] px-4 py-2 min-w-0 max-w-full">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Left: Back to Queue + Asset Identity + Version Switcher */}
-          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-            <Link
-              href="/queue"
-              className="h-7 px-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-xs font-medium text-[#334155] hover:text-[#0F172A] inline-flex items-center gap-1.5 transition-colors shrink-0"
-              title="Back to Review Queue (Esc)"
+      <header className="shrink-0 bg-surface">
+        {/* Row 1: Readable Asset Title + Compact Version Selector | Right-Aligned Action Buttons */}
+        <div className="h-[52px] px-6 border-b border-line flex items-center justify-between gap-4">
+          <div className="min-w-0 flex-1 flex items-center gap-2">
+            <h2
+              title={asset.title}
+              className="text-[15px] font-semibold tracking-[-0.015em] text-ink truncate min-w-0"
             >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Queue</span>
-              <kbd className="hidden sm:inline px-1 rounded bg-white border border-[#CBD5E1] font-mono text-[9.5px] text-[#64748B]">
-                Esc
-              </kbd>
-            </Link>
+              {asset.title}
+            </h2>
 
-            <div className="h-4 w-px bg-[#E2E8F0] hidden sm:block" />
-
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-mono text-xs font-semibold text-[#475569] tabular-nums shrink-0">
-                {asset.assetCode}
-              </span>
-              <h1
-                title={asset.title}
-                className="text-[13.5px] font-semibold tracking-tight text-[#0F172A] truncate max-w-[260px] xl:max-w-[340px]"
-              >
-                {asset.title}
-              </h1>
-            </div>
-
-            <div className="hidden md:flex items-center gap-1.5 shrink-0">
-              <ProductBadge product={asset.product} size="xs" />
-              <ChannelBadge channel={asset.channel} size="xs" />
-              {asset.affiliatePartnerName && (
-                <Link href="/affiliates" title="Inspect partner drift monitor">
-                  <Badge tone="amber" size="xs">
-                    <Globe className="h-2.5 w-2.5" aria-hidden="true" />
-                    {asset.affiliatePartnerName}
-                  </Badge>
-                </Link>
-              )}
-              <StatusBadge status={asset.status} size="xs" />
-              <RiskTierBadge tier={asset.riskTier} compact size="xs" />
-            </div>
-
-            {/* Immutable Version Switcher */}
-            {sortedVersions.length > 0 && (
-              <div
-                role="group"
-                aria-label="Asset version switcher"
-                className="inline-flex items-center bg-[#F1F5F9] p-0.5 rounded-md border border-[#E2E8F0] shrink-0"
-              >
-                {sortedVersions.map((ver) => {
-                  const isCurrent = ver.id === asset.currentVersionId;
-                  const isSelected = selectedVersion?.id === ver.id;
-                  return (
-                    <button
-                      key={ver.id}
-                      type="button"
-                      onClick={() => onSelectVersion(ver.id)}
-                      className={cn(
-                        'px-2 py-0.5 rounded-[4px] font-mono text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-                        isSelected
-                          ? 'bg-white text-[#0F172A] shadow-[0_1px_1px_rgba(15,23,42,0.08)]'
-                          : 'text-[#64748B] hover:text-[#0F172A]',
-                      )}
-                    >
-                      v{ver.versionNumber}
-                      {isCurrent && (
-                        <span className="ml-1 font-sans text-[10px] text-[#059669]">
-                          (Current)
+            {sortedVersions.length >= 2 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Select version"
+                    className="h-7 px-2 rounded-md border border-line bg-canvas hover:bg-surface-hover text-xs font-medium text-ink-secondary inline-flex items-center gap-1 shrink-0 tabular-nums transition-colors duration-100 cursor-pointer"
+                  >
+                    <span>v{selectedVersion.versionNumber}</span>
+                    <ChevronDown className="h-3 w-3 text-ink-tertiary" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuLabel>Versions</DropdownMenuLabel>
+                  {sortedVersions.map((ver) => {
+                    const isCurrent = ver.id === asset.currentVersionId;
+                    const isSelected = ver.id === selectedVersion.id;
+                    return (
+                      <DropdownMenuItem
+                        key={ver.id}
+                        onSelect={() => onSelectVersion(ver.id)}
+                        className="justify-between tabular-nums"
+                      >
+                        <span className={cn(isSelected && 'font-semibold')}>
+                          v{ver.versionNumber}
+                          {isCurrent ? ' (Current)' : ''}
                         </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                        {isSelected && (
+                          <StatusDot tone="neutral" className="ml-2" />
+                        )}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
 
-          {/* Right: Queue Stepper (Prev / Next) + Role-Aware Decision Action Bar */}
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            {/* Prev / Next Stepper */}
-            <div className="inline-flex items-center border border-[#E2E8F0] rounded-md overflow-hidden bg-white mr-1">
-              <button
-                type="button"
-                disabled={!prevAssetId}
-                onClick={() => prevAssetId && onNavigateAsset(prevAssetId)}
-                title="Previous asset in queue (k)"
-                aria-label="Previous asset in queue"
-                className="h-7 px-2 inline-flex items-center gap-1 text-xs text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer border-r border-[#E2E8F0]"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Prev</span>
-              </button>
-              <button
-                type="button"
-                disabled={!nextAssetId}
-                onClick={() => nextAssetId && onNavigateAsset(nextAssetId)}
-                title="Next asset in queue (j)"
-                aria-label="Next asset in queue"
-                className="h-7 px-2 inline-flex items-center gap-1 text-xs text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-              >
-                <span className="hidden sm:inline">Next</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
+          <div className="shrink-0 flex items-center gap-2">
             {!isViewingCurrentVersion ? (
               <Button
                 variant="secondary"
-                size="xs"
+                size="sm"
                 onClick={() =>
                   asset.currentVersionId &&
                   onSelectVersion(asset.currentVersionId)
                 }
               >
-                Viewing Historical v{selectedVersion?.versionNumber} · Jump to
-                Current
+                Return to v{asset.currentVersionNumber}
               </Button>
             ) : asset.status === 'APPROVED' ? (
-              <div className="inline-flex items-center gap-1.5">
-                <Badge tone="emerald" size="md" dot>
-                  Approved v{selectedVersion?.versionNumber ?? asset.currentVersionNumber}
-                </Badge>
-                <Link
-                  href={`/audit/certificate?assetId=${encodeURIComponent(asset.id)}`}
-                  className="h-7 px-2.5 rounded-md border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-medium text-[#0F172A] inline-flex items-center gap-1.5"
-                >
-                  <FileCheck2 className="h-3.5 w-3.5 text-[#059669]" />
-                  Certificate
-                </Link>
-              </div>
-            ) : (
               <>
-                {/* Approve Version Button (smart role & critical gating) */}
-                <Button
-                  variant={approveCheck.allowed ? 'success' : 'outline'}
-                  size="xs"
-                  loading={transitioning}
-                  onClick={() => void handleApproveClick()}
-                  className={cn(
-                    !approveCheck.allowed &&
-                      legalRequiredForApprove &&
-                      'border-[#FECACA] bg-[#FEF2F2]/70 text-[#B91C1C] hover:bg-[#FEF2F2]',
-                    !approveCheck.allowed &&
-                      !legalRequiredForApprove &&
-                      'text-[#64748B]',
-                  )}
-                  title={
-                    approveCheck.allowed
-                      ? 'Approve and lock this immutable version'
-                      : approveCheck.reason
-                  }
-                >
-                  {legalRequiredForApprove ? (
-                    <Lock className="h-3 w-3" aria-hidden="true" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  {legalRequiredForApprove
-                    ? 'Approve (Legal Req.)'
-                    : 'Approve Version'}
-                </Button>
-
-                {/* Request Changes */}
+                <StatusDot
+                  tone="success"
+                  label="Approved"
+                  emphasis="semantic"
+                  className="mr-1"
+                />
                 <Button
                   variant="outline"
-                  size="xs"
-                  disabled={transitioning || !changesCheck.allowed}
-                  title={
-                    changesCheck.allowed
-                      ? 'Request copy revisions from submitter (pauses SLA clock)'
-                      : changesCheck.reason
-                  }
+                  size="sm"
                   onClick={() =>
-                    openDecisionDialog({
-                      toStatus: 'CHANGES_REQUESTED',
-                      title: `Request Changes on ${asset.assetCode}`,
-                      description:
-                        'Returns this asset to the submitter and pauses the Compliance SLA timer until a new immutable version v(n+1) is submitted.',
-                      confirmLabel: 'Request Changes',
-                      confirmVariant: 'primary',
-                      placeholder:
-                        'Specify required copy edits, rate corrections, or missing disclosures...',
-                    })
+                    router.push(
+                      `/audit/certificate?assetId=${encodeURIComponent(asset.id)}`,
+                    )
                   }
                 >
-                  <MessageSquareWarning
-                    className="h-3.5 w-3.5 text-[#D97706]"
-                    aria-hidden="true"
-                  />
-                  Request Changes
+                  <FileCheck2 className="h-3.5 w-3.5 text-ink-tertiary" />
+                  Audit certificate
                 </Button>
-
-                {/* Escalate to Legal */}
-                {asset.status !== 'ESCALATED_LEGAL' && (
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    disabled={transitioning || !escalateCheck.allowed}
-                    title={
-                      escalateCheck.allowed
-                        ? 'Escalate to Legal Counsel (Elena Vance, Esq.)'
-                        : escalateCheck.reason
-                    }
-                    onClick={() =>
-                      openDecisionDialog({
-                        toStatus: 'ESCALATED_LEGAL',
-                        title: `Escalate ${asset.assetCode} to Legal`,
-                        description:
-                          'Routes asset to Tier-2 Legal Counsel for statutory interpretation, high-risk affiliate review, or Critical finding override evaluation.',
-                        confirmLabel: 'Escalate to Legal',
-                        confirmVariant: 'primary',
-                        placeholder:
-                          'Summarize legal question or regulatory exposure for Elena Vance, Esq...',
-                      })
-                    }
-                  >
-                    <Scale
-                      className="h-3.5 w-3.5 text-[#DC2626]"
-                      aria-hidden="true"
-                    />
-                    Escalate to Legal
-                  </Button>
-                )}
-
-                {/* Reject */}
+              </>
+            ) : variant === 'legal' ? (
+              <>
                 <Button
-                  variant="ghost"
-                  size="xs"
+                  variant="outline"
+                  size="sm"
                   disabled={transitioning || !rejectCheck.allowed}
                   title={
                     rejectCheck.allowed
-                      ? 'Reject marketing asset'
+                      ? isTakedownCandidate
+                        ? 'Reject and issue partner takedown'
+                        : 'Reject submission'
                       : rejectCheck.reason
                   }
-                  className="text-[#B91C1C] hover:text-[#991B1B] hover:bg-[#FEF2F2]"
-                  onClick={() =>
-                    openDecisionDialog({
-                      toStatus: 'REJECTED',
-                      title: `Reject ${asset.assetCode}`,
-                      description:
-                        'Formally rejects this submission and records the disposition in the 25-month SHA-256 immutable audit log.',
-                      confirmLabel: 'Reject Asset',
-                      confirmVariant: 'destructive',
-                      placeholder:
-                        'Document statutory reason for formal rejection...',
-                    })
-                  }
+                  onClick={() => openRejectDialog(isTakedownCandidate)}
                 >
-                  <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                   Reject
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={transitioning}
+                  onClick={handleLegalOverrideClick}
+                >
+                  Waive &amp; Approve
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={transitioning || !changesCheck.allowed}
+                  title={changesCheck.allowed ? undefined : changesCheck.reason}
+                  onClick={openRequestRevisionDialog}
+                >
+                  Request Revision
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={transitioning}
+                  title={approveCheck.allowed ? undefined : approveCheck.reason}
+                  onClick={() => void handleApproveClick()}
+                >
+                  Approve
                 </Button>
               </>
             )}
+
+            {/* Overflow Menu */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="More actions"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {variant === 'compliance' &&
+                  isViewingCurrentVersion &&
+                  asset.status !== 'APPROVED' &&
+                  asset.status !== 'ESCALATED_LEGAL' &&
+                  escalateCheck.allowed && (
+                    <DropdownMenuItem onSelect={openEscalateDialog}>
+                      <Scale className="h-3.5 w-3.5 text-ink-tertiary" />
+                      <span>Escalate to Legal</span>
+                    </DropdownMenuItem>
+                  )}
+
+                {variant === 'legal' &&
+                  isViewingCurrentVersion &&
+                  asset.status !== 'APPROVED' &&
+                  changesCheck.allowed && (
+                    <DropdownMenuItem onSelect={openRequestRevisionDialog}>
+                      <Edit3 className="h-3.5 w-3.5 text-ink-tertiary" />
+                      <span>Request Revision</span>
+                    </DropdownMenuItem>
+                  )}
+
+                {isViewingCurrentVersion && variant === 'compliance' && (
+                  <DropdownMenuItem onSelect={onStartEditDraft}>
+                    <Edit3 className="h-3.5 w-3.5 text-ink-tertiary" />
+                    <span>Edit working draft</span>
+                  </DropdownMenuItem>
+                )}
+
+                <DropdownMenuItem
+                  disabled={runningAiScan}
+                  onSelect={() => void onRunDeepAiScan()}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>
+                    {runningAiScan ? 'Running re-scan…' : 'Deep AI Re-Scan'}
+                  </span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem onSelect={onOpenDetailsSheet}>
+                  <FileSearch className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Details &amp; Audit</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onSelect={() =>
+                    router.push(
+                      `/audit/certificate?assetId=${encodeURIComponent(asset.id)}`,
+                    )
+                  }
+                >
+                  <FileCheck2 className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Audit certificate</span>
+                </DropdownMenuItem>
+
+                {embedded && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      router.push(`/assets/${encodeURIComponent(asset.id)}`)
+                    }
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-ink-tertiary" />
+                    <span>
+                      {variant === 'legal' ? 'Open full view' : 'Open full page'}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+
+                {variant === 'compliance' &&
+                  isViewingCurrentVersion &&
+                  asset.status !== 'APPROVED' &&
+                  asset.status !== 'REJECTED' &&
+                  rejectCheck.allowed && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        destructive
+                        onSelect={() => openRejectDialog(false)}
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>Reject</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
-        {/* Historical Version Warning Strip */}
-        {!isViewingCurrentVersion && selectedVersion && (
-          <div className="mt-2 px-3 py-1.5 rounded-md bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-between gap-2 text-xs text-[#92400E]">
-            <span className="inline-flex items-center gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5 text-[#D97706] shrink-0" />
-              Inspecting immutable snapshot <strong>v{selectedVersion.versionNumber}</strong>{' '}
-              (read-only). Switch back to current version to edit drafts or record decisions.
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                asset.currentVersionId &&
-                onSelectVersion(asset.currentVersionId)
-              }
-              className="font-medium text-[#B45309] hover:underline cursor-pointer shrink-0"
+        {/* Row 2: Clean Horizontal Underline Tabs | Right-Aligned Quiet Metadata / Severity */}
+        <div className="h-[40px] px-6 border-b border-line-subtle bg-surface flex items-center justify-between gap-4">
+          {variant === 'compliance' ? (
+            <div
+              role="tablist"
+              aria-label="Compliance review sections"
+              className="flex items-center gap-5 h-full min-w-0"
             >
-              Return to v{asset.currentVersionNumber}
-            </button>
+              {(
+                [
+                  { id: 'review', label: 'Review' },
+                  { id: 'changes', label: 'Changes' },
+                  { id: 'preview', label: 'Preview' },
+                ] as const
+              ).map((tab) => {
+                const isSelected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => onTabChange(tab.id)}
+                    className={cn(
+                      'h-full inline-flex items-center text-[13px] font-medium border-b-2 -mb-px whitespace-nowrap transition-colors duration-100 cursor-pointer',
+                      isSelected
+                        ? 'border-ink text-ink'
+                        : 'border-transparent text-ink-tertiary hover:text-ink',
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              role="tablist"
+              aria-label="Legal review sections"
+              className="flex items-center gap-5 h-full min-w-0"
+            >
+              {(
+                [
+                  { id: 'brief', label: 'Brief' },
+                  { id: 'changes', label: 'Changes' },
+                  { id: 'preview', label: 'Preview' },
+                  { id: 'activity', label: 'Activity' },
+                ] as const
+              ).map((tab) => {
+                const isSelected = legalTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => onLegalTabChange(tab.id)}
+                    className={cn(
+                      'h-full inline-flex items-center text-[13px] font-medium border-b-2 -mb-px whitespace-nowrap transition-colors duration-100 cursor-pointer',
+                      isSelected
+                        ? 'border-ink text-ink'
+                        : 'border-transparent text-ink-tertiary hover:text-ink',
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="shrink-0 flex items-center gap-3">
+            {variant === 'legal' ? (
+              <StatusDot
+                tone={legalSeverity.tone}
+                label={legalSeverity.label}
+                emphasis="semantic"
+                className="whitespace-nowrap"
+              />
+            ) : (
+              <span className="text-xs text-ink-tertiary tabular-nums whitespace-nowrap">
+                {rateCard
+                  ? `Live Rate Card v${rateCard.version}`
+                  : `Version v${selectedVersion.versionNumber}`}
+              </span>
+            )}
           </div>
-        )}
+        </div>
       </header>
 
-      {/* Lightweight Decision Note Dialog */}
+      {/* Decision Note Dialog */}
       <Dialog
         open={pendingDecision !== null}
         onOpenChange={(open) => {
@@ -493,7 +613,7 @@ export function WorkbenchHeader({
           <DialogBody className="space-y-3">
             <div>
               <FieldLabel htmlFor="decision-note">
-                Reviewer Note (logged to immutable audit trail)
+                Reviewer note (optional, recorded in audit log)
               </FieldLabel>
               <Textarea
                 id="decision-note"

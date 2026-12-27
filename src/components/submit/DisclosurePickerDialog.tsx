@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { Lock } from 'lucide-react';
+import { Search } from 'lucide-react';
 import {
   PRODUCT_LABELS,
   type Channel,
@@ -10,17 +10,16 @@ import {
 import type { DisclosureSnippetDTO } from '@/lib/domain/types';
 import { cn } from '@/lib/utils';
 import {
-  Badge,
   Button,
-  ChannelBadge,
   Dialog,
   DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  ProductBadge,
+  Input,
 } from '@/components/ui';
+import { formatProductChannel } from '@/components/marketer/marketer-helpers';
 
 export interface DisclosurePickerDialogProps {
   open: boolean;
@@ -40,98 +39,114 @@ export function DisclosurePickerDialog({
   onInsert,
 }: DisclosurePickerDialogProps) {
   const [filter, setFilter] = React.useState<'MATCHING' | 'ALL'>('MATCHING');
+  const [query, setQuery] = React.useState('');
+
+  React.useEffect(() => {
+    if (open) {
+      setQuery('');
+    }
+  }, [open]);
 
   const filtered = React.useMemo(() => {
-    if (filter === 'ALL') return disclosures;
-    return disclosures.filter(
-      (d) =>
-        (d.product === 'ALL' || d.product === product) &&
-        (d.channel === 'ALL' || d.channel === channel),
-    );
-  }, [disclosures, filter, product, channel]);
+    const q = query.trim().toLowerCase();
+    return disclosures.filter((d) => {
+      if (filter === 'MATCHING') {
+        const matchesProduct = d.product === 'ALL' || d.product === product;
+        const matchesChannel = d.channel === 'ALL' || d.channel === channel;
+        if (!matchesProduct || !matchesChannel) return false;
+      }
+      if (!q) return true;
+      return (
+        d.title.toLowerCase().includes(q) || d.body.toLowerCase().includes(q)
+      );
+    });
+  }, [disclosures, filter, product, channel, query]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>Insert Approved ClearPath Disclosure</DialogTitle>
+          <DialogTitle>Insert approved disclosure</DialogTitle>
           <DialogDescription>
-            Locked legal clauses pre-vetted against ClearPath&apos;s active
-            rulebook (NMLS #194820). Inserting appends verbatim compliance
-            language and logs snippet provenance.
+            Pre-approved disclosures kept synced with ClearPath&apos;s current
+            live rates. Select one to append it directly to your draft.
           </DialogDescription>
         </DialogHeader>
-        <DialogBody className="space-y-3">
-          <div className="inline-flex items-center bg-[#F1F5F9] p-0.5 rounded-md border border-[#E2E8F0]">
-            <button
-              type="button"
-              onClick={() => setFilter('MATCHING')}
-              className={cn(
-                'px-2.5 py-1 text-xs font-medium rounded-[5px] cursor-pointer',
-                filter === 'MATCHING'
-                  ? 'bg-white text-[#0F172A] shadow-xs'
-                  : 'text-[#64748B]',
-              )}
-            >
-              Matching ({PRODUCT_LABELS[product]})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilter('ALL')}
-              className={cn(
-                'px-2.5 py-1 text-xs font-medium rounded-[5px] cursor-pointer',
-                filter === 'ALL'
-                  ? 'bg-white text-[#0F172A] shadow-xs'
-                  : 'text-[#64748B]',
-              )}
-            >
-              All Disclosures ({disclosures.length})
-            </button>
+
+        <DialogBody className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="inline-flex items-center rounded-md border border-line bg-canvas p-0.5 self-start">
+              <button
+                type="button"
+                onClick={() => setFilter('MATCHING')}
+                className={cn(
+                  'px-2.5 py-1 text-xs font-medium rounded-[5px] transition-colors duration-100 cursor-pointer',
+                  filter === 'MATCHING'
+                    ? 'bg-surface text-ink'
+                    : 'text-ink-tertiary hover:text-ink',
+                )}
+              >
+                For {PRODUCT_LABELS[product]}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('ALL')}
+                className={cn(
+                  'px-2.5 py-1 text-xs font-medium rounded-[5px] transition-colors duration-100 cursor-pointer',
+                  filter === 'ALL'
+                    ? 'bg-surface text-ink'
+                    : 'text-ink-tertiary hover:text-ink',
+                )}
+              >
+                All ({disclosures.length})
+              </button>
+            </div>
+
+            <div className="relative w-full sm:w-56">
+              <Search
+                className="h-3.5 w-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search wording..."
+                aria-label="Search disclosures"
+                className="pl-8 h-8"
+              />
+            </div>
           </div>
 
           {filtered.length === 0 ? (
-            <div className="p-6 text-center text-xs text-[#64748B] border border-dashed border-[#CBD5E1] rounded-md">
-              No disclosures match the current filter. Switch to &ldquo;All
-              Disclosures&rdquo; to browse the full library.
+            <div className="rounded-lg border border-dashed border-line-strong bg-canvas px-4 py-8 text-center text-xs text-ink-tertiary">
+              No matching disclosures found. Try switching to &ldquo;All&rdquo;
+              or clearing your search.
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="rounded-lg border border-line bg-surface divide-y divide-line-subtle overflow-hidden">
               {filtered.map((snippet) => (
-                <div
-                  key={snippet.id}
-                  className="p-3 rounded-lg border border-[#E2E8F0] hover:border-[#CBD5E1] bg-white space-y-2"
-                >
+                <div key={snippet.id} className="p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <Badge tone="slate" size="xs" mono>
-                          {snippet.id}
-                        </Badge>
-                        <ProductBadge product={snippet.product} />
-                        <ChannelBadge channel={snippet.channel} />
-                        {snippet.isLocked && (
-                          <Badge tone="emerald" size="xs">
-                            <Lock className="h-2.5 w-2.5" />
-                            Locked
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="text-xs font-semibold text-[#0F172A]">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-[13.5px] font-semibold text-ink">
                         {snippet.title}
                       </div>
-                      <div className="font-mono text-[10.5px] text-[#64748B]">
-                        {snippet.statutoryBasis}
+                      <div className="text-xs text-ink-tertiary">
+                        {formatProductChannel(snippet.product, snippet.channel)}
                       </div>
                     </div>
+
                     <Button
                       variant="primary"
                       size="xs"
                       onClick={() => onInsert(snippet)}
+                      className="shrink-0"
                     >
                       Insert
                     </Button>
                   </div>
-                  <p className="text-xs text-[#334155] bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2.5 leading-relaxed">
+
+                  <p className="rounded-md border border-line-subtle bg-canvas p-3 text-xs text-ink-secondary leading-relaxed tabular-nums">
                     {snippet.body}
                   </p>
                 </div>

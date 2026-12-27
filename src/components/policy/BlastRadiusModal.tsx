@@ -1,16 +1,9 @@
 'use client';
 
 import * as React from 'react';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Building2,
-  Flame,
-  Globe,
-  RefreshCw,
-  Zap,
-} from 'lucide-react';
-import { Product } from '@/lib/domain/enums';
+import { toast } from 'sonner';
+import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
+import { CHANNEL_LABELS, Product } from '@/lib/domain/enums';
 import type {
   RateCardCascadePreview,
   RateCardCascadeResult,
@@ -18,9 +11,7 @@ import type {
 } from '@/lib/domain/types';
 import { formatApr, formatCurrency } from '@/lib/utils';
 import {
-  Badge,
   Button,
-  ChannelBadge,
   Dialog,
   DialogBody,
   DialogContent,
@@ -30,9 +21,8 @@ import {
   DialogTitle,
   FieldLabel,
   Input,
-  StatusBadge,
+  StatusDot,
   Textarea,
-  useToast,
 } from '@/components/ui';
 import { useWorkspace } from '@/components/shell';
 
@@ -48,6 +38,33 @@ function parseNullableNumber(raw: string): number | null {
   if (!trimmed) return null;
   const num = Number(trimmed);
   return Number.isFinite(num) ? num : null;
+}
+
+function formatFieldLabel(field: string): string {
+  switch (field) {
+    case 'minApr':
+      return 'Min APR';
+    case 'maxApr':
+      return 'Max APR';
+    case 'baseRate':
+      return 'Base rate';
+    case 'introApr':
+      return 'Intro APR';
+    case 'introMonths':
+      return 'Intro term';
+    case 'originationFeeMinPct':
+      return 'Orig. fee min';
+    case 'originationFeeMaxPct':
+      return 'Orig. fee max';
+    case 'annualFee':
+      return 'Annual fee';
+    case 'repMonthlyPayment':
+      return 'Rep. payment';
+    case 'promoExpiresAt':
+      return 'Promo expiry';
+    default:
+      return field;
+  }
 }
 
 function formatRateCardDeltaValue(
@@ -82,9 +99,12 @@ export function BlastRadiusModal({
   rateCard,
   onPublished,
 }: BlastRadiusModalProps) {
-  const { toast } = useToast();
-  const { actorName, actorRole, markStepDone, refreshWorkspaceCounts, bumpWorkspaceRevision } =
-    useWorkspace();
+  const {
+    actorName,
+    actorRole,
+    refreshWorkspaceCounts,
+    bumpWorkspaceRevision,
+  } = useWorkspace();
 
   const [minApr, setMinApr] = React.useState('');
   const [maxApr, setMaxApr] = React.useState('');
@@ -104,7 +124,6 @@ export function BlastRadiusModal({
   const [publishing, setPublishing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  // Sync form fields when modal opens for a rate card
   React.useEffect(() => {
     if (!open || !rateCard) return;
     setMinApr(rateCard.minApr !== null ? String(rateCard.minApr) : '');
@@ -153,12 +172,15 @@ export function BlastRadiusModal({
     if (nextMaxApr !== rateCard.maxApr) patch.maxApr = nextMaxApr;
     if (nextBaseRate !== rateCard.baseRate) patch.baseRate = nextBaseRate;
     if (nextIntroApr !== rateCard.introApr) patch.introApr = nextIntroApr;
-    if (nextIntroMonths !== rateCard.introMonths)
+    if (nextIntroMonths !== rateCard.introMonths) {
       patch.introMonths = nextIntroMonths;
-    if (nextOrigMin !== rateCard.originationFeeMinPct)
+    }
+    if (nextOrigMin !== rateCard.originationFeeMinPct) {
       patch.originationFeeMinPct = nextOrigMin;
-    if (nextOrigMax !== rateCard.originationFeeMaxPct)
+    }
+    if (nextOrigMax !== rateCard.originationFeeMaxPct) {
       patch.originationFeeMaxPct = nextOrigMax;
+    }
     if (nextAnnualFee !== rateCard.annualFee) patch.annualFee = nextAnnualFee;
     if (
       (promoExpiresAt || null) !==
@@ -217,7 +239,7 @@ export function BlastRadiusModal({
             error?: string;
           };
           throw new Error(
-            body.error || `Preview cascade failed (HTTP ${res.status})`,
+            body.error || `Preview failed (HTTP ${res.status})`,
           );
         }
         const data = (await res.json()) as RateCardCascadePreview;
@@ -236,7 +258,6 @@ export function BlastRadiusModal({
     [rateCard, buildPatch],
   );
 
-  // Auto-preview blast radius 300ms after rate field edits
   React.useEffect(() => {
     if (!open || !rateCard || !hasChanges) return;
     const controller = new AbortController();
@@ -276,18 +297,24 @@ export function BlastRadiusModal({
       }
 
       const result = (await res.json()) as RateCardCascadeResult;
-      markStepDone('rate-card-cascade');
       await refreshWorkspaceCounts();
       bumpWorkspaceRevision();
 
-      toast({
-        title: `Published ${rateCard.productName} Rate Card v${result.nextVersion}`,
-        description:
-          result.affectedCount > 0
-            ? `Blast Radius Cascade flagged ${result.affectedCount} stale asset(s) (${result.ownedAffectedCount} owned, ${result.affiliateAffectedCount} affiliate) with 4h drift SLAs.`
-            : 'Live rate card updated and logged to SHA-256 audit chain.',
-        variant: result.affectedCount > 0 ? 'warning' : 'success',
-      });
+      if (result.affectedCount > 0) {
+        toast.warning(
+          `Published ${rateCard.productName} v${result.nextVersion}`,
+          {
+            description: `Flagged ${result.affectedCount} live placement(s) (${result.ownedAffectedCount} owned, ${result.affiliateAffectedCount} partner) as stale rate drift.`,
+          },
+        );
+      } else {
+        toast.success(
+          `Published ${rateCard.productName} v${result.nextVersion}`,
+          {
+            description: 'Live rate card updated and logged to the audit chain.',
+          },
+        );
+      }
 
       onPublished(result);
       onOpenChange(false);
@@ -295,7 +322,7 @@ export function BlastRadiusModal({
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to execute rate-card cascade.',
+          : 'Unable to publish rate card update.',
       );
     } finally {
       setPublishing(false);
@@ -304,52 +331,40 @@ export function BlastRadiusModal({
 
   if (!rateCard) return null;
 
-  const showPlDemoShortcut =
+  const showPlShortcut =
     rateCard.product === Product.PERSONAL_LOAN && rateCard.minApr === 7.49;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl">
         <DialogHeader>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge tone="slate" size="xs" mono>
-              {rateCard.id} · v{rateCard.version} → v{rateCard.version + 1}
-            </Badge>
-            <DialogTitle>
-              Edit Live Rate Card &amp; Preview Blast Radius —{' '}
-              {rateCard.productName}
-            </DialogTitle>
-          </div>
+          <DialogTitle>
+            Update {rateCard.productName} rate card (v{rateCard.version} → v
+            {rateCard.version + 1})
+          </DialogTitle>
           <DialogDescription>
-            Updating ClearPath&apos;s authoritative rate card atomically detects
-            every live owned landing page and third-party affiliate widget
-            quoting superseded APRs/fees and flips them to{' '}
-            <span className="font-mono text-[#B91C1C]">STALE_RATE_DRIFT</span>{' '}
-            with pre-drafted remediation notices.
+            Preview every live campaign and partner page affected before
+            publishing. Impacted placements automatically receive stale rate
+            drift alerts and synced disclosures.
           </DialogDescription>
         </DialogHeader>
 
         <DialogBody className="space-y-5">
-          {/* Quick Demo Shortcut for the signature 7.49% -> 7.99% flow */}
-          {showPlDemoShortcut && (
-            <div className="p-3 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-[#1E3A8A]">
-                <Zap className="h-4 w-4 text-[#2563EB] shrink-0" />
-                <span>
-                  <span className="font-semibold">
-                    Founder Demo Scenario:
-                  </span>{' '}
-                  Simulate a +50 bps Personal Loan floor rate increase (
-                  <span className="font-mono">7.49% → 7.99% APR</span>) to watch
-                  owned &amp; CreditWisely affiliate assets cascade live.
+          {showPlShortcut && (
+            <div className="px-3.5 py-2.5 rounded-lg border border-line bg-canvas flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-ink-secondary">
+                Simulate a +50 bps floor rate adjustment (
+                <span className="font-medium text-ink tabular-nums">
+                  7.49% → 7.99% APR
                 </span>
-              </div>
+                ) to preview affected placements.
+              </span>
               <Button
-                variant="primary"
+                variant="outline"
                 size="xs"
                 onClick={() => setMinApr('7.99')}
               >
-                Set Min APR to 7.99%
+                Set floor to 7.99%
               </Button>
             </div>
           )}
@@ -358,14 +373,14 @@ export function BlastRadiusModal({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {rateCard.product === Product.MORTGAGE_PREQUAL && (
               <div>
-                <FieldLabel htmlFor="rc-base-rate">Base Rate (%)</FieldLabel>
+                <FieldLabel htmlFor="rc-base-rate">Base rate (%)</FieldLabel>
                 <Input
                   id="rc-base-rate"
                   type="number"
                   step="0.01"
                   value={baseRate}
                   onChange={(e) => setBaseRate(e.target.value)}
-                  className="font-mono tabular-nums"
+                  className="tabular-nums"
                 />
               </div>
             )}
@@ -374,7 +389,7 @@ export function BlastRadiusModal({
               <FieldLabel htmlFor="rc-min-apr">
                 {rateCard.product === Product.MORTGAGE_PREQUAL
                   ? 'Published APR (%)'
-                  : 'Min / Floor APR (%)'}
+                  : 'Min APR (%)'}
               </FieldLabel>
               <Input
                 id="rc-min-apr"
@@ -382,7 +397,7 @@ export function BlastRadiusModal({
                 step="0.01"
                 value={minApr}
                 onChange={(e) => setMinApr(e.target.value)}
-                className="font-mono tabular-nums"
+                className="tabular-nums"
               />
             </div>
 
@@ -395,7 +410,7 @@ export function BlastRadiusModal({
                   step="0.01"
                   value={maxApr}
                   onChange={(e) => setMaxApr(e.target.value)}
-                  className="font-mono tabular-nums"
+                  className="tabular-nums"
                 />
               </div>
             )}
@@ -410,12 +425,12 @@ export function BlastRadiusModal({
                     step="0.01"
                     value={introApr}
                     onChange={(e) => setIntroApr(e.target.value)}
-                    className="font-mono tabular-nums"
+                    className="tabular-nums"
                   />
                 </div>
                 <div>
                   <FieldLabel htmlFor="rc-intro-months">
-                    Intro Term (Mo)
+                    Intro term (mo)
                   </FieldLabel>
                   <Input
                     id="rc-intro-months"
@@ -423,12 +438,12 @@ export function BlastRadiusModal({
                     step="1"
                     value={introMonths}
                     onChange={(e) => setIntroMonths(e.target.value)}
-                    className="font-mono tabular-nums"
+                    className="tabular-nums"
                   />
                 </div>
                 <div>
                   <FieldLabel htmlFor="rc-annual-fee">
-                    Annual Fee ($)
+                    Annual fee ($)
                   </FieldLabel>
                   <Input
                     id="rc-annual-fee"
@@ -436,7 +451,7 @@ export function BlastRadiusModal({
                     step="1"
                     value={annualFee}
                     onChange={(e) => setAnnualFee(e.target.value)}
-                    className="font-mono tabular-nums"
+                    className="tabular-nums"
                   />
                 </div>
               </>
@@ -446,7 +461,7 @@ export function BlastRadiusModal({
               <>
                 <div>
                   <FieldLabel htmlFor="rc-orig-min">
-                    Orig Fee Min (%)
+                    Orig. fee min (%)
                   </FieldLabel>
                   <Input
                     id="rc-orig-min"
@@ -454,12 +469,12 @@ export function BlastRadiusModal({
                     step="0.1"
                     value={origMin}
                     onChange={(e) => setOrigMin(e.target.value)}
-                    className="font-mono tabular-nums"
+                    className="tabular-nums"
                   />
                 </div>
                 <div>
                   <FieldLabel htmlFor="rc-orig-max">
-                    Orig Fee Max (%)
+                    Orig. fee max (%)
                   </FieldLabel>
                   <Input
                     id="rc-orig-max"
@@ -467,27 +482,27 @@ export function BlastRadiusModal({
                     step="0.1"
                     value={origMax}
                     onChange={(e) => setOrigMax(e.target.value)}
-                    className="font-mono tabular-nums"
+                    className="tabular-nums"
                   />
                 </div>
               </>
             )}
 
             <div>
-              <FieldLabel htmlFor="rc-promo-exp">Promo Expiry</FieldLabel>
+              <FieldLabel htmlFor="rc-promo-exp">Promo expiry</FieldLabel>
               <Input
                 id="rc-promo-exp"
                 type="date"
                 value={promoExpiresAt}
                 onChange={(e) => setPromoExpiresAt(e.target.value)}
-                className="font-mono text-xs tabular-nums"
+                className="tabular-nums"
               />
             </div>
           </div>
 
           <div>
             <FieldLabel htmlFor="rc-rep-example">
-              Representative Payment Example (Reg Z Verified)
+              Representative example (Reg Z)
             </FieldLabel>
             <Textarea
               id="rc-rep-example"
@@ -499,26 +514,31 @@ export function BlastRadiusModal({
           </div>
 
           {error && (
-            <div className="p-3 rounded-md bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] flex items-start gap-2">
+            <div className="p-3 rounded-lg bg-danger-bg border border-danger-border text-xs text-danger-text flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* Live Blast Radius Cascade Impact Preview */}
-          <div className="rounded-lg border border-[#E2E8F0] overflow-hidden">
-            <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+          {/* Live Blast Radius Preview */}
+          <div className="rounded-lg border border-line overflow-hidden">
+            <div className="px-4 py-2.5 bg-canvas border-b border-line flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Flame
-                  className={
-                    preview && preview.affectedCount > 0
-                      ? 'h-4 w-4 text-[#DC2626]'
-                      : 'h-4 w-4 text-[#64748B]'
-                  }
-                />
-                <span className="text-xs font-semibold text-[#0F172A]">
-                  Live Blast Radius Impact Preview
+                <span className="text-xs font-semibold text-ink">
+                  Blast radius preview
                 </span>
+                {preview && (
+                  <StatusDot
+                    tone={preview.affectedCount > 0 ? 'warning' : 'success'}
+                    emphasis="semantic"
+                    label={
+                      <span className="tabular-nums">
+                        {preview.affectedCount} live placement
+                        {preview.affectedCount === 1 ? '' : 's'} affected
+                      </span>
+                    }
+                  />
+                )}
               </div>
               <Button
                 variant="ghost"
@@ -528,113 +548,97 @@ export function BlastRadiusModal({
                 onClick={() => void runPreviewCascade()}
               >
                 <RefreshCw className="h-3 w-3" />
-                Recalculate
+                Refresh
               </Button>
             </div>
 
             {!hasChanges ? (
-              <div className="p-5 text-center text-xs text-[#64748B]">
-                Modify any APR, base rate, fee, or promotional term above to
-                calculate the exact blast radius across live owned &amp;
-                affiliate assets.
+              <div className="p-5 text-center text-xs text-ink-tertiary">
+                Edit any rate or term above to inspect affected live ads and
+                partner pages.
               </div>
             ) : previewing && !preview ? (
-              <div className="p-5 text-center text-xs text-[#64748B]">
-                Scanning live approved owned pages and affiliate placements...
+              <div className="p-5 text-center text-xs text-ink-tertiary">
+                Checking live owned campaigns and partner pages...
               </div>
             ) : preview ? (
-              <div className="p-4 space-y-3.5">
-                {/* Summary Metric Pills */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
+              <div className="p-4 space-y-3">
+                {/* Concise Delta Summary */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 text-ink-secondary tabular-nums">
                     {preview.changes.map((c) => (
-                      <Badge key={c.field} tone="blue" size="sm" mono>
-                        {c.field}: {formatRateCardDeltaValue(c.field, c.from)} →{' '}
-                        {formatRateCardDeltaValue(c.field, c.to)}
-                      </Badge>
+                      <span key={c.field}>
+                        <span className="text-ink-tertiary">
+                          {formatFieldLabel(c.field)}:
+                        </span>{' '}
+                        <span className="line-through text-ink-muted">
+                          {formatRateCardDeltaValue(c.field, c.from)}
+                        </span>{' '}
+                        <span className="font-medium text-ink">
+                          {formatRateCardDeltaValue(c.field, c.to)}
+                        </span>
+                      </span>
                     ))}
                   </div>
-
-                  <div className="flex items-center gap-2 text-xs">
-                    <Badge
-                      tone={preview.affectedCount > 0 ? 'rose' : 'emerald'}
-                      size="sm"
-                      mono
-                    >
-                      {preview.affectedCount} Asset
-                      {preview.affectedCount === 1 ? '' : 's'} Affected
-                    </Badge>
-                    <Badge tone="neutral" size="xs" mono>
-                      <Building2 className="h-3 w-3" />
-                      {preview.ownedAffectedCount} Owned
-                    </Badge>
-                    <Badge tone="amber" size="xs" mono>
-                      <Globe className="h-3 w-3" />
-                      {preview.affiliateAffectedCount} Affiliate
-                    </Badge>
-                  </div>
+                  <span className="text-ink-tertiary tabular-nums">
+                    {preview.ownedAffectedCount} owned ·{' '}
+                    {preview.affiliateAffectedCount} affiliate
+                  </span>
                 </div>
 
                 {preview.affectedAssets.length === 0 ? (
-                  <div className="p-3 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#047857]">
-                    No live approved assets conflict with this rate change. Safe
-                    to publish cleanly.
+                  <div className="p-3 rounded-md bg-success-bg border border-success-border text-xs text-success-text">
+                    No active placements conflict with this update. Ready to
+                    publish cleanly.
                   </div>
                 ) : (
-                  <div className="border border-[#E2E8F0] rounded-md overflow-hidden">
+                  <div className="border border-line rounded-md overflow-hidden">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
-                          <th className="py-2 px-3">Impacted Asset</th>
-                          <th className="py-2 px-2.5">Source / Channel</th>
-                          <th className="py-2 px-2.5">Live Quoted → New</th>
-                          <th className="py-2 px-3">Action on Publish</th>
+                        <tr className="bg-canvas border-b border-line text-ink-tertiary font-medium">
+                          <th className="py-2 px-3 font-medium">Placement</th>
+                          <th className="py-2 px-3 font-medium">Channel</th>
+                          <th className="py-2 px-3 font-medium">
+                            Quoted → New
+                          </th>
+                          <th className="py-2 px-3 font-medium text-right">
+                            On publish
+                          </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#F1F5F9]">
+                      <tbody className="divide-y divide-line-subtle">
                         {preview.affectedAssets.map((item) => (
-                          <tr key={item.assetId} className="bg-white">
+                          <tr key={item.assetId} className="bg-surface">
                             <td className="py-2.5 px-3">
-                              <div className="font-mono text-[10.5px] text-[#64748B]">
-                                {item.assetCode}
-                              </div>
-                              <div className="font-medium text-[#0F172A]">
+                              <div className="font-medium text-ink">
                                 {item.title}
                               </div>
-                              <div className="text-[11px] text-[#64748B] mt-0.5">
-                                {item.reason}
+                              <div className="text-[11px] text-ink-tertiary tabular-nums">
+                                {item.assetCode}
+                                {item.affiliatePartnerName
+                                  ? ` · ${item.affiliatePartnerName}`
+                                  : ''}
                               </div>
                             </td>
-                            <td className="py-2.5 px-2.5">
-                              <div className="flex flex-col gap-1 items-start">
-                                <ChannelBadge channel={item.channel} />
-                                <span className="text-[11px] text-[#334155]">
-                                  {item.affiliatePartnerName || 'Internal Owned'}
-                                </span>
-                              </div>
+                            <td className="py-2.5 px-3 text-ink-secondary whitespace-nowrap">
+                              {CHANNEL_LABELS[item.channel]}
                             </td>
-                            <td className="py-2.5 px-2.5 whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
-                                <span className="text-[#B91C1C] line-through">
+                            <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="text-danger-text line-through">
                                   {item.quotedValue}
                                 </span>
-                                <ArrowRight className="h-3 w-3 text-[#94A3B8]" />
-                                <span className="text-[#047857] font-semibold">
+                                <ArrowRight className="h-3 w-3 text-ink-muted" />
+                                <span className="font-medium text-ink">
                                   {item.expectedValue}
                                 </span>
-                              </div>
+                              </span>
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <div className="flex items-center gap-1.5">
-                                <StatusBadge
-                                  status={item.currentStatus}
-                                  size="xs"
-                                />
-                                <ArrowRight className="h-3 w-3 text-[#94A3B8]" />
-                                <Badge tone="rose" size="xs" dot>
-                                  Stale Rate Drift (4h SLA)
-                                </Badge>
-                              </div>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              <StatusDot
+                                tone="warning"
+                                label="Stale rate drift"
+                              />
                             </td>
                           </tr>
                         ))}
@@ -656,18 +660,15 @@ export function BlastRadiusModal({
             Cancel
           </Button>
           <Button
-            variant={
-              preview && preview.affectedCount > 0 ? 'destructive' : 'primary'
-            }
+            variant="primary"
             size="sm"
             loading={publishing}
             disabled={!hasChanges}
-            onClick={handlePublishCascade}
+            onClick={() => void handlePublishCascade()}
           >
-            <Flame className="h-3.5 w-3.5" />
             {preview && preview.affectedCount > 0
-              ? `Publish Rate & Flag ${preview.affectedCount} Stale Asset${preview.affectedCount === 1 ? '' : 's'}`
-              : 'Publish Rate Card Update'}
+              ? `Publish & flag ${preview.affectedCount} stale placement${preview.affectedCount === 1 ? '' : 's'}`
+              : 'Publish rate update'}
           </Button>
         </DialogFooter>
       </DialogContent>

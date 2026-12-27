@@ -3,24 +3,21 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { toast } from 'sonner';
 import {
-  AlertOctagon,
   AlertTriangle,
   ArrowLeft,
-  BookOpen,
+  ArrowUpRight,
   CheckCircle2,
-  Lock,
-  Send,
-  ShieldCheck,
-  Wand2,
+  Plus,
 } from 'lucide-react';
 import {
-  CLEARPATH_ENTITY,
+  ASSET_STATUS_LABELS,
   Channel,
   ContentFormat,
   DRIFT_TYPE_LABELS,
-  PARTNER_COMP_MODEL_LABELS,
   PRODUCT_LABELS,
+  Product,
   SEVERITY_RANK,
   type Severity,
 } from '@/lib/domain/enums';
@@ -28,22 +25,24 @@ import type {
   AnalyzeResultDTO,
   PartnerPortalDTO,
   PartnerPortalPlacementDTO,
+  RateCardEntryDTO,
 } from '@/lib/domain/types';
-import { cn, formatAprRange, formatRelativeTime, shortHash } from '@/lib/utils';
 import {
-  Badge,
+  cn,
+  formatApr,
+  formatAprRange,
+  formatCurrency,
+  formatRelativeTime,
+  shortHash,
+} from '@/lib/utils';
+import {
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   FieldLabel,
   Input,
-  ProductBadge,
-  SeverityBadge,
-  StatusBadge,
+  StatusDot,
   Textarea,
-  useToast,
+  getAssetStatusDotTone,
+  getSeverityDotTone,
 } from '@/components/ui';
 
 interface SubmissionConfirmation {
@@ -55,10 +54,25 @@ interface SubmissionConfirmation {
   submittedAt: string;
 }
 
+function formatRateStripSummary(rc: RateCardEntryDTO): string {
+  const rateText =
+    rc.product === Product.CREDIT_CARD && rc.introApr !== null
+      ? `${formatApr(rc.introApr, 0)} intro (${rc.introMonths ?? 0} mo) · ${formatAprRange(rc.minApr, rc.maxApr)}`
+      : rc.product === Product.MORTGAGE_PREQUAL
+        ? `${formatApr(rc.baseRate)} rate / ${formatApr(rc.minApr)} APR`
+        : formatAprRange(rc.minApr, rc.maxApr);
+
+  const paymentText =
+    rc.repMonthlyPayment !== null
+      ? ` · ${formatCurrency(rc.repMonthlyPayment, { decimals: 2 })}/mo rep. payment`
+      : '';
+
+  return `${rateText}${paymentText}`;
+}
+
 export default function ScopedPartnerPortalPage() {
   const params = useParams<{ token: string }>();
   const token = typeof params?.token === 'string' ? params.token : '';
-  const { toast } = useToast();
 
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -99,7 +113,7 @@ export default function ScopedPartnerPortalPage() {
           throw new Error(
             body.error ||
               (res.status === 404
-                ? 'This partner compliance link is invalid or expired.'
+                ? 'This partner correction link is invalid or expired.'
                 : `Unable to load partner portal (HTTP ${res.status})`),
           );
         }
@@ -118,7 +132,7 @@ export default function ScopedPartnerPortalPage() {
         setError(
           err instanceof Error
             ? err.message
-            : 'Unable to load scoped partner portal.',
+            : 'Unable to load partner correction portal.',
         );
       } finally {
         if (!signal?.aborted) {
@@ -144,12 +158,25 @@ export default function ScopedPartnerPortalPage() {
     );
   }, [portal, selectedAssetId]);
 
+  const activeRateCard = React.useMemo(() => {
+    if (!portal) return null;
+    if (activePlacement) {
+      return (
+        portal.activeRateCards.find(
+          (rc) => rc.product === activePlacement.product,
+        ) ??
+        portal.activeRateCards[0] ??
+        null
+      );
+    }
+    return portal.activeRateCards[0] ?? null;
+  }, [portal, activePlacement]);
+
   const activeAssetId = activePlacement?.assetId ?? null;
   const activeVersionNumber = activePlacement?.currentVersionNumber ?? null;
   const activeCurrentCopy = activePlacement?.currentCopy ?? '';
   const lastSyncedPlacementKeyRef = React.useRef<string | null>(null);
 
-  // Seed editor copy whenever the selected placement or its server version changes
   React.useEffect(() => {
     if (!activeAssetId || activeVersionNumber === null) return;
     const key = `${activeAssetId}:${activeVersionNumber}`;
@@ -162,11 +189,11 @@ export default function ScopedPartnerPortalPage() {
     setConfirmation(null);
   }, [activeAssetId, activeVersionNumber, activeCurrentCopy]);
 
-  // Run Pre-Flight immediately on placement load (0ms) and debounced (250ms) on edits
   const activeProduct = activePlacement?.product ?? null;
   const activeTitle = activePlacement?.title ?? '';
   const partnerId = portal?.partner.id ?? null;
 
+  // Run Pre-Flight immediately on placement load (0ms) and debounced (250ms) on edits
   React.useEffect(() => {
     if (!partnerId || !activeAssetId || !activeProduct || !draftCopy.trim()) {
       setLiveAnalysis(null);
@@ -249,8 +276,7 @@ export default function ScopedPartnerPortalPage() {
     }
   };
 
-  const handleSubmitUpdatedCopy = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitCorrectedCopy = async () => {
     if (!activePlacement || !draftCopy.trim()) return;
     setSubmitting(true);
     try {
@@ -285,35 +311,29 @@ export default function ScopedPartnerPortalPage() {
         submittedAt?: string;
       };
 
+      const nextVersion =
+        data.newVersionNumber ??
+        data.versionNumber ??
+        activePlacement.currentVersionNumber + 1;
+
       setConfirmation({
         assetId: data.assetId ?? activePlacement.assetId,
         assetCode: data.assetCode ?? activePlacement.assetCode,
-        newVersionNumber:
-          data.newVersionNumber ??
-          data.versionNumber ??
-          activePlacement.currentVersionNumber + 1,
+        newVersionNumber: nextVersion,
         contentSha256: data.contentSha256,
         riskScore: data.riskScore ?? liveAnalysis?.riskScore,
         submittedAt: data.submittedAt ?? new Date().toISOString(),
       });
 
-      toast({
-        title: 'Updated copy submitted to ClearPath Compliance',
-        description: `Created immutable v${
-          data.newVersionNumber ??
-          data.versionNumber ??
-          activePlacement.currentVersionNumber + 1
-        } for re-verification.`,
-        variant: 'success',
+      toast.success('Corrected copy submitted', {
+        description: `Created version v${nextVersion} for ClearPath compliance verification.`,
       });
 
       await loadPortal();
     } catch (err) {
-      toast({
-        title: 'Failed to submit updated copy',
+      toast.error('Submission failed', {
         description:
-          err instanceof Error ? err.message : 'Unable to submit update.',
-        variant: 'error',
+          err instanceof Error ? err.message : 'Unable to submit corrected copy.',
       });
     } finally {
       setSubmitting(false);
@@ -326,7 +346,7 @@ export default function ScopedPartnerPortalPage() {
   const displayedFindings = React.useMemo(() => {
     const sourceFindings = hasFreshLiveAnalysis
       ? liveAnalysis.findings
-      : activePlacement?.openFindings ?? [];
+      : (activePlacement?.openFindings ?? []);
     return [...sourceFindings].sort(
       (a, b) =>
         SEVERITY_RANK[b.severity as Severity] -
@@ -334,527 +354,459 @@ export default function ScopedPartnerPortalPage() {
     );
   }, [hasFreshLiveAnalysis, liveAnalysis, activePlacement]);
 
+  const checklistTone =
+    analyzing || !hasFreshLiveAnalysis
+      ? 'neutral'
+      : displayedFindings.length === 0
+        ? 'success'
+        : displayedFindings.some((f) => f.severity === 'CRITICAL')
+          ? 'danger'
+          : 'warning';
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
-      {/* Subtle Evaluator Breadcrumb Strip */}
-      <div className="bg-[#0F172A] text-[#CBD5E1] px-4 py-1.5 text-[11px] flex items-center justify-between gap-3">
-        <Link
-          href="/affiliates"
-          className="inline-flex items-center gap-1.5 text-white hover:text-[#93C5FD] font-medium transition-colors"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Internal ClearPath Demo
-        </Link>
-        <div className="font-mono text-[10.5px] text-[#94A3B8] truncate">
-          External Scoped Partner Session · token:{' '}
-          <span className="text-[#E2E8F0]">{token || '—'}</span>
+    <div className="min-h-screen bg-surface text-ink flex flex-col">
+      {/* Crisp 56px Standalone Top Bar */}
+      <header className="h-14 border-b border-line bg-surface sticky top-0 z-20 px-6 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 20 20"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0"
+          >
+            <rect width="20" height="20" rx="5" className="fill-primary" />
+            <path
+              d="M6 13.5L13.5 6M13.5 6H8.5M13.5 6V11"
+              className="stroke-surface"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink whitespace-nowrap">
+            ClearPath Financial
+          </span>
+          <span className="text-ink-muted" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-[13px] text-ink-secondary truncate">
+            Partner Correction Portal
+          </span>
         </div>
-      </div>
 
-      {/* Standalone Partner Header (Zero Internal ClearPath Sidebar!) */}
-      <header className="bg-white border-b border-[#E2E8F0] px-4 lg:px-8 py-4">
-        <div className="max-w-[1180px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="h-9 w-9 rounded-lg bg-[#0F172A] text-white inline-flex items-center justify-center shrink-0">
-              <ShieldCheck className="h-5 w-5" />
+        <div className="flex items-center gap-4 shrink-0">
+          {portal && (
+            <span className="text-[13px] font-medium text-ink hidden sm:inline">
+              {portal.partner.name}
             </span>
-            <div>
-              <div className="text-[15px] font-semibold tracking-tight text-[#0F172A]">
-                ClearPath Partner Compliance Portal
-              </div>
-              <div className="text-xs text-[#64748B]">
-                {CLEARPATH_ENTITY.legalName} ·{' '}
-                <span className="font-mono">{CLEARPATH_ENTITY.nmlsLabel}</span>
-              </div>
-            </div>
-          </div>
-
-          <Badge tone="emerald" size="md" className="px-3">
-            <Lock className="h-3.5 w-3.5" />
-            Scoped External Link · No Internal Queue Access
-          </Badge>
+          )}
+          <Link
+            href="/affiliates"
+            className="inline-flex items-center gap-1 text-xs text-ink-tertiary hover:text-ink transition-colors duration-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to workspace
+          </Link>
         </div>
       </header>
 
+      {/* Single-Line Calm Live Rate Card Strip */}
+      {portal && activeRateCard && (
+        <div className="border-b border-line bg-canvas px-6 py-2.5">
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap tabular-nums">
+              <span className="font-medium text-ink">
+                Live rate card v{activeRateCard.version}
+              </span>
+              <span className="text-ink-muted" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-ink-secondary">
+                {PRODUCT_LABELS[activeRateCard.product]}
+              </span>
+              <span className="text-ink-muted" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-medium text-ink">
+                {formatRateStripSummary(activeRateCard)}
+              </span>
+            </div>
+            <span className="text-ink-tertiary tabular-nums">
+              Updated {formatRelativeTime(activeRateCard.updatedAt)}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
-      <main className="flex-1 max-w-[1180px] w-full mx-auto px-4 lg:px-8 py-6 space-y-5">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-6 py-8">
         {loading ? (
-          <div className="space-y-4">
-            <div className="h-24 rounded-lg bg-white border border-[#E2E8F0] animate-pulse" />
-            <div className="h-96 rounded-lg bg-white border border-[#E2E8F0] animate-pulse" />
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-8">
+            <div className="h-96 rounded-lg border border-line bg-canvas animate-pulse" />
+            <div className="h-72 rounded-lg border border-line bg-canvas animate-pulse" />
           </div>
         ) : error || !portal ? (
-          <Card className="border-[#FECACA]">
-            <CardContent className="py-10 text-center space-y-3">
-              <AlertTriangle className="h-7 w-7 text-[#DC2626] mx-auto" />
-              <div className="text-sm font-semibold text-[#0F172A]">
-                Unable to open partner remediation link
-              </div>
-              <p className="text-xs text-[#64748B] max-w-md mx-auto">
-                {error || 'This scoped partner link could not be found.'}
-              </p>
+          <div className="max-w-md mx-auto py-16 text-center space-y-3">
+            <AlertTriangle
+              className="h-6 w-6 text-danger mx-auto"
+              aria-hidden="true"
+            />
+            <h1 className="text-[15px] font-semibold text-ink">
+              Unable to open correction portal
+            </h1>
+            <p className="text-xs text-ink-secondary leading-relaxed">
+              {error || 'This scoped partner link could not be verified.'}
+            </p>
+            <div className="pt-2">
               <Link
                 href="/affiliates"
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-[#0F172A] text-white text-xs font-medium hover:bg-[#1E293B]"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-primary text-surface text-xs font-medium hover:bg-primary-hover transition-colors duration-100"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Return to ClearPath Affiliates &amp; Drift
+                Return to Partners
               </Link>
-            </CardContent>
-          </Card>
-        ) : (
-          <>
-            {/* Partner Identity + Live Rate Card Truth Strip */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <Card className="lg:col-span-5">
-                <CardContent className="py-4 px-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                        Authenticated Publisher
-                      </div>
-                      <h1 className="text-base font-semibold text-[#0F172A] mt-0.5">
-                        {portal.partner.name}
-                      </h1>
-                      <div className="font-mono text-xs text-[#64748B]">
-                        {portal.partner.domain} ·{' '}
-                        {PARTNER_COMP_MODEL_LABELS[portal.partner.compModel]}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#64748B]">
-                        Partner Health
-                      </div>
-                      <div
-                        className={cn(
-                          'font-mono text-xl font-bold tabular-nums',
-                          portal.partner.complianceScore >= 80
-                            ? 'text-[#047857]'
-                            : portal.partner.complianceScore >= 50
-                              ? 'text-[#B45309]'
-                              : 'text-[#B91C1C]',
-                        )}
-                      >
-                        {portal.partner.complianceScore}/100
-                      </div>
-                    </div>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
-                    <div
-                      className={cn(
-                        'h-full rounded-full',
-                        portal.partner.complianceScore >= 80
-                          ? 'bg-[#059669]'
-                          : portal.partner.complianceScore >= 50
-                            ? 'bg-[#D97706]'
-                            : 'bg-[#DC2626]',
-                      )}
-                      style={{
-                        width: `${Math.max(4, portal.partner.complianceScore)}%`,
-                      }}
-                    />
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Current Approved Rate Card Reference */}
-              <Card className="lg:col-span-7">
-                <CardHeader className="py-2.5">
-                  <CardTitle className="text-xs">
-                    ClearPath Live Approved Rate Card (Authoritative Reference)
-                  </CardTitle>
-                  <Badge tone="neutral" size="xs">
-                    Must Match Exactly
-                  </Badge>
-                </CardHeader>
-                <CardContent className="py-3 px-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {portal.activeRateCards.map((rc) => (
-                      <div
-                        key={rc.id}
-                        className="p-2.5 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-[11px] font-semibold text-[#0F172A] truncate">
-                            {PRODUCT_LABELS[rc.product]}
-                          </span>
-                          <span className="font-mono text-[10px] text-[#64748B]">
-                            v{rc.version}
-                          </span>
-                        </div>
-                        <div className="font-mono text-xs font-semibold text-[#0F172A] tabular-nums">
-                          {rc.introApr !== null && rc.introMonths
-                            ? `${rc.introApr}% Intro (${rc.introMonths}m)`
-                            : formatAprRange(rc.minApr, rc.maxApr)}
-                        </div>
-                        <div className="text-[10.5px] text-[#64748B] line-clamp-2">
-                          {rc.repExampleText}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
             </div>
-
+          </div>
+        ) : portal.placements.length === 0 ? (
+          <div className="max-w-md mx-auto py-16 text-center space-y-2">
+            <CheckCircle2
+              className="h-6 w-6 text-success mx-auto"
+              aria-hidden="true"
+            />
+            <h1 className="text-[15px] font-semibold text-ink">
+              All placements are compliant
+            </h1>
+            <p className="text-xs text-ink-secondary">
+              No flagged placements currently require updates for{' '}
+              {portal.partner.name}.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-6">
             {/* Submission Confirmation Banner */}
             {confirmation && (
-              <Card className="border-[#A7F3D0] bg-[#ECFDF5]">
-                <CardContent className="py-3.5 px-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2 className="h-5 w-5 text-[#059669] shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#065F46]">
-                        Remediation Submitted — {confirmation.assetCode} v
-                        {confirmation.newVersionNumber}
-                      </div>
-                      <p className="text-xs text-[#047857] mt-0.5">
-                        ClearPath Compliance has received your updated placement
-                        copy and queued it for rapid delta re-verification.
-                        {confirmation.contentSha256 && (
-                          <>
-                            {' '}
-                            Receipt SHA-256:{' '}
-                            <span className="font-mono">
-                              {shortHash(confirmation.contentSha256, 12)}
-                            </span>
-                          </>
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                  <Link
-                    href={`/assets/${encodeURIComponent(confirmation.assetId)}`}
-                    className="h-8 px-3 rounded-md bg-white border border-[#A7F3D0] text-xs font-medium text-[#065F46] hover:bg-[#ECFDF5] inline-flex items-center gap-1.5"
-                  >
-                    Inspect in ClearPath Workbench →
-                  </Link>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* Flagged / Active Placements */}
-            {portal.placements.length === 0 ? (
-              <Card>
-                <CardContent className="py-12 text-center space-y-2">
-                  <CheckCircle2 className="h-7 w-7 text-[#059669] mx-auto" />
-                  <div className="text-sm font-semibold text-[#0F172A]">
-                    All placements are compliant
-                  </div>
-                  <p className="text-xs text-[#64748B]">
-                    There are currently no flagged placements requiring
-                    remediation for {portal.partner.name}.
-                  </p>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="space-y-4">
-                {portal.placements.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-medium text-[#64748B]">
-                      Your Placements:
-                    </span>
-                    {portal.placements.map((p) => (
-                      <button
-                        key={p.assetId}
-                        type="button"
-                        onClick={() => setSelectedAssetId(p.assetId)}
-                        className={cn(
-                          'px-3 py-1.5 rounded-md border text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-2',
-                          activePlacement?.assetId === p.assetId
-                            ? 'bg-white border-[#0F172A] text-[#0F172A] shadow-xs'
-                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569] hover:bg-white',
-                        )}
-                      >
-                        <span className="font-mono text-[11px]">
-                          {p.assetCode}
+              <div className="rounded-lg border border-success-border bg-success-bg px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <StatusDot
+                    tone="success"
+                    emphasis="semantic"
+                    label={`Submitted ${confirmation.assetCode} v${confirmation.newVersionNumber}`}
+                  />
+                  <p className="text-xs text-ink-secondary leading-relaxed">
+                    Your corrected copy has been queued for ClearPath
+                    verification.
+                    {confirmation.contentSha256 && (
+                      <>
+                        {' '}
+                        Receipt{' '}
+                        <span className="font-mono text-ink">
+                          {shortHash(confirmation.contentSha256, 12)}
                         </span>
-                        <span>{p.title}</span>
-                        <StatusBadge status={p.status} size="xs" />
-                      </button>
-                    ))}
-                  </div>
-                )}
+                      </>
+                    )}
+                  </p>
+                </div>
 
-                {activePlacement && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                    {/* Left: Remediation Editor */}
-                    <form
-                      onSubmit={handleSubmitUpdatedCopy}
-                      className="lg:col-span-7 space-y-4"
-                    >
-                      <Card>
-                        <CardHeader className="py-3">
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <Badge tone="slate" size="xs" mono>
-                                {activePlacement.assetCode} · v
-                                {activePlacement.currentVersionNumber}
-                              </Badge>
-                              <ProductBadge product={activePlacement.product} />
-                              <StatusBadge
-                                status={activePlacement.status}
-                                size="xs"
-                              />
-                            </div>
-                            <CardTitle>{activePlacement.title}</CardTitle>
-                            {activePlacement.monitoredUrl && (
-                              <div className="font-mono text-[11px] text-[#64748B]">
-                                Monitored URL: {activePlacement.monitoredUrl}
-                                {activePlacement.lastScannedAt &&
-                                  ` · Scanned ${formatRelativeTime(activePlacement.lastScannedAt)}`}
-                              </div>
-                            )}
-                          </div>
-                        </CardHeader>
-
-                        <CardContent className="space-y-4">
-                          {/* Open Drift Callouts */}
-                          {activePlacement.openDrifts.map((drift) => (
-                            <div
-                              key={drift.id}
-                              className="p-3 rounded-md bg-[#FEF2F2] border border-[#FECACA] space-y-2"
-                            >
-                              <div className="flex items-center gap-2">
-                                <AlertOctagon className="h-4 w-4 text-[#DC2626] shrink-0" />
-                                <span className="text-xs font-semibold text-[#991B1B]">
-                                  {DRIFT_TYPE_LABELS[drift.driftType]} Detected
-                                </span>
-                              </div>
-                              <p className="text-xs text-[#7F1D1D] leading-relaxed">
-                                {drift.summary}
-                              </p>
-                              {drift.cloakingPayload && (
-                                <pre className="p-2 rounded bg-[#0F172A] text-[#E2E8F0] font-mono text-[10.5px] whitespace-pre-wrap break-all">
-                                  <code>{drift.cloakingPayload}</code>
-                                </pre>
-                              )}
-                            </div>
-                          ))}
-
-                          {/* Required Disclosures quick-insert */}
-                          {activePlacement.requiredDisclosures.length > 0 && (
-                            <div className="p-3 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
-                              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
-                                <BookOpen className="h-3.5 w-3.5 text-[#2563EB]" />
-                                Approved ClearPath Disclosures (1-Click Insert)
-                              </div>
-                              <div className="space-y-1.5">
-                                {activePlacement.requiredDisclosures.map(
-                                  (disc) => (
-                                    <div
-                                      key={disc.id}
-                                      className="p-2 rounded bg-white border border-[#E2E8F0] flex items-start justify-between gap-2"
-                                    >
-                                      <div className="min-w-0">
-                                        <div className="text-[11px] font-semibold text-[#0F172A]">
-                                          {disc.title}{' '}
-                                          <span className="font-mono text-[#64748B]">
-                                            ({disc.id})
-                                          </span>
-                                        </div>
-                                        <div className="text-[11px] text-[#475569] mt-0.5 leading-snug">
-                                          {disc.body}
-                                        </div>
-                                      </div>
-                                      <Button
-                                        variant="secondary"
-                                        size="xs"
-                                        onClick={() =>
-                                          handleApplyFix(null, disc.body)
-                                        }
-                                        className="shrink-0"
-                                      >
-                                        + Insert
-                                      </Button>
-                                    </div>
-                                  ),
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Live Copy Editor */}
-                          <div>
-                            <FieldLabel htmlFor="partner-copy-editor" required>
-                              Updated Placement Copy (Plain Text or Clean HTML)
-                            </FieldLabel>
-                            <Textarea
-                              id="partner-copy-editor"
-                              value={draftCopy}
-                              onChange={(e) => setDraftCopy(e.target.value)}
-                              rows={10}
-                              className="min-h-[220px] text-[13px] leading-relaxed"
-                              placeholder="Update your copy here until live Pre-Flight shows 0 Critical/High violations..."
-                            />
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <FieldLabel htmlFor="partner-email">
-                                Your Work Email (Optional)
-                              </FieldLabel>
-                              <Input
-                                id="partner-email"
-                                type="email"
-                                value={submitterEmail}
-                                onChange={(e) =>
-                                  setSubmitterEmail(e.target.value)
-                                }
-                                placeholder={`editorial@${portal.partner.domain}`}
-                              />
-                            </div>
-                            <div>
-                              <FieldLabel htmlFor="partner-note">
-                                Remediation Summary Note
-                              </FieldLabel>
-                              <Input
-                                id="partner-note"
-                                value={submitNote}
-                                onChange={(e) => setSubmitNote(e.target.value)}
-                                placeholder="e.g., Updated APR to 7.49% and moved FTC disclosure above fold"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-                            <span className="text-xs text-[#64748B]">
-                              Creates a new immutable version directly linked to{' '}
-                              <span className="font-mono text-[#0F172A]">
-                                {activePlacement.assetCode}
-                              </span>
-                              .
-                            </span>
-                            <Button
-                              type="submit"
-                              variant="primary"
-                              size="md"
-                              loading={submitting}
-                              disabled={!draftCopy.trim()}
-                            >
-                              <Send className="h-3.5 w-3.5" />
-                              Submit Updated Copy to ClearPath
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    </form>
-
-                    {/* Right: Live Partner Pre-Flight Feedback */}
-                    <div className="lg:col-span-5 lg:sticky lg:top-6 space-y-3">
-                      <Card>
-                        <CardHeader className="py-3">
-                          <div>
-                            <CardTitle>Live Compliance Check</CardTitle>
-                            <p className="text-[11px] text-[#64748B] mt-0.5">
-                              {analyzing
-                                ? 'Validating copy against ClearPath rules...'
-                                : 'Instant <50ms feedback before you submit'}
-                            </p>
-                          </div>
-                          {liveAnalysis && (
-                            <span
-                              className={cn(
-                                'font-mono text-sm font-bold tabular-nums px-2 py-0.5 rounded border',
-                                liveAnalysis.riskScore >= 60
-                                  ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]'
-                                  : liveAnalysis.riskScore >= 20
-                                    ? 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
-                                    : 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-                              )}
-                            >
-                              Risk {liveAnalysis.riskScore}/100
-                            </span>
-                          )}
-                        </CardHeader>
-
-                        <CardContent className="space-y-3">
-                          {displayedFindings.length === 0 ? (
-                            analyzing || !hasFreshLiveAnalysis ? (
-                              <div className="p-5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-center space-y-1.5">
-                                <div className="text-xs font-semibold text-[#0F172A]">
-                                  Checking copy against ClearPath rules...
-                                </div>
-                                <p className="text-[11.5px] text-[#64748B]">
-                                  Running live &lt;50ms deterministic policy and
-                                  rate-card verification.
-                                </p>
-                              </div>
-                            ) : (
-                              <div className="p-5 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5]/60 text-center space-y-1.5">
-                                <CheckCircle2 className="h-5 w-5 text-[#059669] mx-auto" />
-                                <div className="text-xs font-semibold text-[#065F46]">
-                                  Ready to submit! Zero violations detected.
-                                </div>
-                                <p className="text-[11.5px] text-[#047857]">
-                                  Your updated placement matches ClearPath&apos;s
-                                  active Rate Card and statutory disclosures.
-                                </p>
-                              </div>
-                            )
-                          ) : (
-                            <div className="space-y-2.5 max-h-[540px] overflow-y-auto">
-                              {displayedFindings.map((finding, idx) => (
-                                <div
-                                  key={`${finding.ruleId}-${idx}`}
-                                  className="p-3 rounded-lg border border-[#E2E8F0] bg-white space-y-2"
-                                >
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <SeverityBadge
-                                        severity={finding.severity}
-                                        size="xs"
-                                      />
-                                      <Badge tone="slate" size="xs" mono>
-                                        {finding.ruleId}
-                                      </Badge>
-                                    </div>
-                                    {finding.suggestedRewrite && (
-                                      <Button
-                                        variant="secondary"
-                                        size="xs"
-                                        onClick={() =>
-                                          handleApplyFix(
-                                            finding.exactQuote,
-                                            finding.suggestedRewrite,
-                                          )
-                                        }
-                                        className="h-6 px-2 text-[11px]"
-                                      >
-                                        <Wand2 className="h-3 w-3 text-[#2563EB]" />
-                                        Apply Fix
-                                      </Button>
-                                    )}
-                                  </div>
-                                  <div className="text-xs font-semibold text-[#0F172A]">
-                                    {finding.title}
-                                  </div>
-                                  <div className="font-mono text-[10.5px] text-[#64748B]">
-                                    {finding.statutoryCitation}
-                                  </div>
-                                  <p className="text-xs text-[#334155] leading-relaxed">
-                                    {finding.explanation}
-                                  </p>
-                                  {finding.suggestedRewrite && (
-                                    <div className="p-2 rounded bg-[#ECFDF5]/70 border border-[#A7F3D0] text-[11px] text-[#065F46]">
-                                      <span className="font-semibold">
-                                        Required wording:{' '}
-                                      </span>
-                                      {finding.suggestedRewrite}
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </CardContent>
-                      </Card>
-                    </div>
-                  </div>
-                )}
+                <Link
+                  href={`/assets/${encodeURIComponent(confirmation.assetId)}`}
+                  className="h-7 px-2.5 rounded-md border border-line bg-surface hover:bg-surface-hover text-xs font-medium text-ink inline-flex items-center gap-1 transition-colors duration-100"
+                >
+                  View in ClearPath
+                  <ArrowUpRight className="h-3.5 w-3.5 text-ink-tertiary" />
+                </Link>
               </div>
             )}
-          </>
+
+            {/* Placement Switcher (only when >1 placement exists) */}
+            {portal.placements.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
+                {portal.placements.map((p) => {
+                  const active = activePlacement?.assetId === p.assetId;
+                  return (
+                    <button
+                      key={p.assetId}
+                      type="button"
+                      onClick={() => setSelectedAssetId(p.assetId)}
+                      className={cn(
+                        'px-3 py-1.5 rounded-md border text-xs font-medium transition-colors duration-100 cursor-pointer inline-flex items-center gap-2',
+                        active
+                          ? 'bg-surface-active border-line-strong text-ink'
+                          : 'bg-surface border-line text-ink-secondary hover:bg-canvas',
+                      )}
+                    >
+                      <StatusDot tone={getAssetStatusDotTone(p.status)} />
+                      <span>{p.title}</span>
+                      <span className="text-ink-tertiary tabular-nums">
+                        {p.assetCode}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Clean 2-Column Layout: 1fr Editor + 320px Pre-Flight Checklist */}
+            {activePlacement && (
+              <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-8 items-start">
+                {/* Left Column: Flagged Copy Summary + Editor + Disclosures */}
+                <div className="min-w-0 space-y-6">
+                  {/* Placement Heading */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">
+                        {activePlacement.title}
+                      </h1>
+                      <StatusDot
+                        tone={getAssetStatusDotTone(activePlacement.status)}
+                        label={ASSET_STATUS_LABELS[activePlacement.status]}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-tertiary tabular-nums">
+                      <span>
+                        {activePlacement.assetCode} · v
+                        {activePlacement.currentVersionNumber}
+                      </span>
+                      {activePlacement.monitoredUrl && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-[11.5px]">
+                            {activePlacement.monitoredUrl}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Flagged Drift & Quarantined Hidden DOM Notes */}
+                  {activePlacement.openDrifts.length > 0 && (
+                    <div className="space-y-3">
+                      {activePlacement.openDrifts.map((drift) => (
+                        <div
+                          key={drift.id}
+                          className={cn(
+                            'rounded-lg border p-4 space-y-2.5',
+                            drift.cloakingPayload
+                              ? 'border-danger-border bg-danger-bg'
+                              : 'border-warning-border bg-warning-bg',
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                'text-xs font-semibold',
+                                drift.cloakingPayload
+                                  ? 'text-danger-text'
+                                  : 'text-warning-text',
+                              )}
+                            >
+                              {DRIFT_TYPE_LABELS[drift.driftType]}
+                            </span>
+                            <span className="text-[11px] text-ink-tertiary tabular-nums">
+                              Detected {formatRelativeTime(drift.detectedAt)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-ink-secondary leading-relaxed">
+                            {drift.summary}
+                          </p>
+                          {drift.cloakingPayload && (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-medium text-danger-text">
+                                Quarantined hidden markup (must be removed)
+                              </div>
+                              <pre className="p-2.5 rounded-md border border-danger-border bg-surface font-mono text-[11px] text-ink whitespace-pre-wrap break-all overflow-x-auto">
+                                <code>{drift.cloakingPayload}</code>
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Corrected Copy Editor */}
+                  <div className="space-y-4">
+                    <div>
+                      <FieldLabel htmlFor="partner-copy-editor" required>
+                        Corrected placement copy
+                      </FieldLabel>
+                      <Textarea
+                        id="partner-copy-editor"
+                        value={draftCopy}
+                        onChange={(e) => setDraftCopy(e.target.value)}
+                        rows={11}
+                        className="min-h-[240px] text-[13.5px] leading-relaxed"
+                        placeholder="Edit your placement copy until all pre-flight items pass..."
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <FieldLabel htmlFor="partner-email">
+                          Contact email (optional)
+                        </FieldLabel>
+                        <Input
+                          id="partner-email"
+                          type="email"
+                          value={submitterEmail}
+                          onChange={(e) => setSubmitterEmail(e.target.value)}
+                          placeholder={`editorial@${portal.partner.domain}`}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor="partner-note">
+                          Summary of changes (optional)
+                        </FieldLabel>
+                        <Input
+                          id="partner-note"
+                          value={submitNote}
+                          onChange={(e) => setSubmitNote(e.target.value)}
+                          placeholder="Updated APR to match live rate card"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 1-Click Live-Rate-Synced Required Disclosures */}
+                  {activePlacement.requiredDisclosures.length > 0 && (
+                    <section className="space-y-2.5 pt-2 border-t border-line">
+                      <div>
+                        <h2 className="text-[13.5px] font-semibold text-ink">
+                          Required ClearPath disclosures
+                        </h2>
+                        <p className="text-xs text-ink-tertiary mt-0.5">
+                          Automatically synchronized with ClearPath&apos;s live
+                          rate card. Click to insert verbatim into your draft.
+                        </p>
+                      </div>
+
+                      <div className="divide-y divide-line border border-line rounded-lg bg-surface overflow-hidden">
+                        {activePlacement.requiredDisclosures.map((disc) => (
+                          <div
+                            key={disc.id}
+                            className="p-3.5 flex items-start justify-between gap-3"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="text-xs font-medium text-ink">
+                                {disc.title}
+                              </div>
+                              <p className="text-xs text-ink-secondary leading-relaxed">
+                                {disc.body}
+                              </p>
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              onClick={() => handleApplyFix(null, disc.body)}
+                              className="shrink-0"
+                            >
+                              <Plus className="h-3 w-3" />
+                              Insert
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </div>
+
+                {/* Right Column (320px): Live Pre-Flight Checklist + Submit Action */}
+                <aside className="lg:sticky lg:top-20 space-y-4">
+                  <div className="rounded-lg border border-line bg-surface overflow-hidden">
+                    <div className="px-4 py-3 border-b border-line bg-canvas flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-ink">
+                        Pre-flight checklist
+                      </span>
+                      <StatusDot
+                        tone={checklistTone}
+                        emphasis="semantic"
+                        label={
+                          analyzing || !hasFreshLiveAnalysis
+                            ? 'Checking...'
+                            : displayedFindings.length === 0
+                              ? 'Ready'
+                              : `${displayedFindings.length} issue${displayedFindings.length === 1 ? '' : 's'}`
+                        }
+                      />
+                    </div>
+
+                    {displayedFindings.length === 0 ? (
+                      <div className="p-4 text-xs text-ink-secondary leading-relaxed">
+                        {analyzing || !hasFreshLiveAnalysis
+                          ? 'Validating your draft against ClearPath live rates and statutory disclosures...'
+                          : 'Zero compliance blockers detected. Your corrected copy matches ClearPath’s active rate card.'}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-line-subtle max-h-[440px] overflow-y-auto">
+                        {displayedFindings.map((finding, idx) => (
+                          <div
+                            key={`${finding.ruleId}-${idx}`}
+                            className="p-3.5 space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <StatusDot
+                                tone={getSeverityDotTone(finding.severity)}
+                                label={
+                                  <span className="text-xs font-medium text-ink whitespace-normal">
+                                    {finding.title}
+                                  </span>
+                                }
+                                className="items-start"
+                                dotClassName="mt-1.5"
+                              />
+                            </div>
+
+                            <div className="text-[11px] text-ink-tertiary">
+                              {finding.statutoryCitation}
+                            </div>
+
+                            <p className="text-xs text-ink-secondary leading-relaxed">
+                              {finding.explanation}
+                            </p>
+
+                            {finding.suggestedRewrite && (
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={() =>
+                                  handleApplyFix(
+                                    finding.exactQuote,
+                                    finding.suggestedRewrite,
+                                  )
+                                }
+                              >
+                                Apply suggested fix
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    loading={submitting}
+                    disabled={!draftCopy.trim()}
+                    onClick={() => void handleSubmitCorrectedCopy()}
+                    className="w-full"
+                  >
+                    Submit Corrected Copy
+                  </Button>
+
+                  <p className="text-[11.5px] text-ink-tertiary leading-relaxed text-center">
+                    Creates a new immutable version linked directly to{' '}
+                    <span className="tabular-nums text-ink-secondary">
+                      {activePlacement.assetCode}
+                    </span>{' '}
+                    for compliance re-verification.
+                  </p>
+                </aside>
+              </div>
+            )}
+          </div>
         )}
       </main>
     </div>

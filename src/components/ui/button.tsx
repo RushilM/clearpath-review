@@ -7,9 +7,10 @@ import { cn } from '@/lib/utils';
 export type ButtonVariant =
   | 'primary'
   | 'secondary'
-  | 'ghost'
-  | 'destructive'
   | 'outline'
+  | 'ghost'
+  | 'danger'
+  | 'destructive'
   | 'success';
 
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg' | 'icon' | 'icon-sm';
@@ -23,24 +24,26 @@ export interface ButtonProps
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[#0F172A] text-white border border-[#0F172A] hover:bg-[#1E293B] active:bg-[#020617] shadow-[0_1px_1px_rgba(15,23,42,0.08)]',
+    'bg-primary text-surface border border-primary hover:bg-primary-hover active:bg-primary',
   secondary:
-    'bg-[#F8FAFC] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#F1F5F9] hover:border-[#CBD5E1] active:bg-[#E2E8F0]/60',
+    'bg-surface-subtle text-ink border border-line hover:bg-surface-active hover:border-line-strong',
   outline:
-    'bg-white text-[#0F172A] border border-[#E2E8F0] hover:bg-[#F8FAFC] hover:border-[#CBD5E1] active:bg-[#F1F5F9]',
+    'bg-surface text-ink border border-line hover:bg-surface-hover hover:border-line-strong',
   ghost:
-    'bg-transparent text-[#334155] border border-transparent hover:bg-[#F1F5F9] hover:text-[#0F172A] active:bg-[#E2E8F0]/60',
+    'bg-transparent text-ink-secondary border border-transparent hover:bg-surface-hover hover:text-ink',
+  danger:
+    'bg-danger text-surface border border-danger hover:bg-danger-text active:bg-danger-text',
   destructive:
-    'bg-[#DC2626] text-white border border-[#DC2626] hover:bg-[#B91C1C] active:bg-[#991B1B] shadow-[0_1px_1px_rgba(220,38,38,0.14)]',
+    'bg-danger text-surface border border-danger hover:bg-danger-text active:bg-danger-text',
   success:
-    'bg-[#059669] text-white border border-[#059669] hover:bg-[#047857] active:bg-[#065F46] shadow-[0_1px_1px_rgba(5,150,105,0.14)]',
+    'bg-primary text-surface border border-primary hover:bg-primary-hover active:bg-primary',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
   xs: 'h-7 px-2 text-xs gap-1 rounded-md',
-  sm: 'h-8 px-2.5 text-xs gap-1.5 rounded-md',
-  md: 'h-9 px-3.5 text-[13px] gap-1.5 rounded-md',
-  lg: 'h-10 px-4 text-sm gap-2 rounded-md',
+  sm: 'h-8 px-2.5 text-[12.5px] gap-1.5 rounded-md',
+  md: 'h-8 px-3 text-[13px] gap-1.5 rounded-md',
+  lg: 'h-9 px-3.5 text-[13.5px] gap-2 rounded-md',
   icon: 'h-8 w-8 p-0 rounded-md',
   'icon-sm': 'h-7 w-7 p-0 rounded-md',
 };
@@ -65,7 +68,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         disabled={disabled || loading}
         className={cn(
-          'inline-flex items-center justify-center font-medium whitespace-nowrap transition-colors select-none cursor-pointer',
+          'inline-flex items-center justify-center font-medium whitespace-nowrap transition-colors duration-100 ease-out select-none cursor-pointer',
           'disabled:opacity-50 disabled:pointer-events-none',
           VARIANT_CLASSES[variant],
           SIZE_CLASSES[size],

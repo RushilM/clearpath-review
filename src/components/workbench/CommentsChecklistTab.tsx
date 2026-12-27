@@ -1,14 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import {
-  CheckCircle2,
-  ClipboardCheck,
-  MessageSquare,
-  Quote,
-  Send,
-  XCircle,
-} from 'lucide-react';
+import { Quote, Send } from 'lucide-react';
+import { toast } from 'sonner';
 import { ACTOR_ROLE_LABELS } from '@/lib/domain/enums';
 import type {
   AssetDetailDTO,
@@ -17,11 +11,8 @@ import type {
   FindingDTO,
 } from '@/lib/domain/types';
 import { formatRelativeTime } from '@/lib/utils';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { FieldLabel, Input, Textarea } from '@/components/ui/input';
-import { useToast } from '@/components/ui/toast';
-import { useWorkspace } from '@/components/shell/WorkspaceProvider';
+import { Button, FieldLabel, Input, StatusDot, Textarea } from '@/components/ui';
+import { useWorkspace } from '@/components/shell';
 
 export interface ChecklistAttestationState {
   ratesVerified: boolean;
@@ -35,6 +26,7 @@ interface CommentsChecklistTabProps {
   attestations: ChecklistAttestationState;
   onAttestationsChange: (next: ChecklistAttestationState) => void;
   onCommentAdded: () => Promise<void>;
+  prefillQuote?: string | null;
 }
 
 export function CommentsChecklistTab({
@@ -44,13 +36,19 @@ export function CommentsChecklistTab({
   attestations,
   onAttestationsChange,
   onCommentAdded,
+  prefillQuote,
 }: CommentsChecklistTabProps) {
   const { actorName, actorRole } = useWorkspace();
-  const { toast } = useToast();
 
-  const [quotedText, setQuotedText] = React.useState('');
+  const [quotedText, setQuotedText] = React.useState(prefillQuote ?? '');
   const [commentBody, setCommentBody] = React.useState('');
   const [posting, setPosting] = React.useState(false);
+
+  React.useEffect(() => {
+    if (prefillQuote) {
+      setQuotedText(prefillQuote);
+    }
+  }, [prefillQuote]);
 
   const openFindings = findingsForVersion.filter((f) => f.status === 'OPEN');
   const hasRateDrift = openFindings.some((f) => f.ruleId === 'RATE-DRIFT-01');
@@ -116,29 +114,22 @@ export function CommentsChecklistTab({
 
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        toast({
-          title: 'Could not post comment',
+        toast.error('Could not post comment', {
           description: data.error || `Server returned HTTP ${res.status}`,
-          variant: 'error',
         });
         return;
       }
 
       setCommentBody('');
       setQuotedText('');
-      toast({
-        title: 'Comment recorded',
-        description: `Anchored to v${selectedVersion.versionNumber} and logged to audit history.`,
-        variant: 'success',
-        durationMs: 2600,
+      toast.success('Comment added', {
+        description: `Anchored to v${selectedVersion.versionNumber} and logged to audit trail.`,
       });
       await onCommentAdded();
     } catch (err) {
-      toast({
-        title: 'Comment submission failed',
+      toast.error('Comment submission failed', {
         description:
           err instanceof Error ? err.message : 'Unable to post comment.',
-        variant: 'error',
       });
     } finally {
       setPosting(false);
@@ -146,77 +137,60 @@ export function CommentsChecklistTab({
   };
 
   return (
-    <div className="space-y-4">
-      {/* 1. Derived Pre-Approval Verification Checklist */}
-      <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
-        <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <ClipboardCheck className="h-3.5 w-3.5 text-[#0F172A]" />
-            <h3 className="text-xs font-semibold text-[#0F172A]">
-              Pre-Approval Verification Checklist
-            </h3>
-          </div>
-          <Badge tone="outline" size="xs">
-            Logged on Approve
-          </Badge>
+    <div className="space-y-5">
+      {/* 1. Verification Checklist */}
+      <section className="rounded-lg border border-line bg-surface overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-line-subtle bg-canvas flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-ink">
+            Pre-approval checklist
+          </h3>
+          <span className="text-xs text-ink-tertiary">Logged on approve</span>
         </div>
 
-        <div className="p-3.5 space-y-2.5">
-          {/* Deterministic Automated Checks */}
-          <div className="space-y-1.5">
-            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
-              Automated Deterministic Checks (v{selectedVersion.versionNumber})
-            </div>
-
+        <div className="p-4 space-y-3">
+          <div className="space-y-2">
             {[
               {
-                label: 'Live Rate Card Match',
+                label: 'Live Rate Card match',
                 ok: !hasRateDrift,
                 detail: hasRateDrift
-                  ? 'RATE-DRIFT-01 open — quoted rate diverges from Live Rate Card'
+                  ? 'Quoted rate diverges from active Live Rate Card.'
                   : detail.rateCard
-                    ? `Verified against ${detail.rateCard.id} v${detail.rateCard.version}`
-                    : 'No rate divergence detected',
+                    ? `Verified against Live Rate Card v${detail.rateCard.version}.`
+                    : 'No rate divergence detected.',
               },
               {
-                label: 'Mandatory Statutory Disclosures Present',
+                label: 'Required statutory disclosures',
                 ok: !hasDisclosureGap,
                 detail: hasDisclosureGap
-                  ? 'One or more required Reg Z / Reg N / FTC / FCRA disclosures missing'
-                  : 'All triggered statutory disclosures verified',
+                  ? 'One or more triggered disclosures are still missing.'
+                  : 'All triggered statutory disclosures verified.',
               },
               {
-                label: 'Zero Unmitigated Critical Hard-Stops',
+                label: 'Zero unmitigated critical blockers',
                 ok: !hasCriticalHardStop,
                 detail: hasCriticalHardStop
-                  ? 'Open CRITICAL finding(s) block final approval'
-                  : 'Clear of open CRITICAL blockers',
+                  ? 'Open critical finding(s) block final approval.'
+                  : 'Clear of open critical blockers.',
               },
             ].map((item) => (
-              <div
-                key={item.label}
-                className="flex items-start gap-2 text-xs py-1"
-              >
-                {item.ok ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#059669] shrink-0 mt-0.5" />
-                ) : (
-                  <XCircle className="h-3.5 w-3.5 text-[#DC2626] shrink-0 mt-0.5" />
-                )}
-                <div className="min-w-0">
-                  <div className="font-medium text-[#0F172A]">{item.label}</div>
-                  <div className="text-[11px] text-[#64748B]">{item.detail}</div>
-                </div>
+              <div key={item.label} className="space-y-0.5 text-xs">
+                <StatusDot
+                  tone={item.ok ? 'success' : 'danger'}
+                  emphasis="semantic"
+                  label={item.label}
+                />
+                <div className="text-ink-tertiary pl-3">{item.detail}</div>
               </div>
             ))}
           </div>
 
-          {/* 2 Reviewer Attestations */}
-          <div className="pt-2.5 border-t border-[#F1F5F9] space-y-2">
-            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
-              Reviewer Attestations (attached to audit event on Approve)
+          <div className="pt-3 border-t border-line-subtle space-y-2">
+            <div className="text-xs font-medium text-ink-secondary">
+              Reviewer attestations
             </div>
 
-            <label className="flex items-start gap-2.5 p-2 rounded-md border border-[#E2E8F0] hover:bg-[#F8FAFC] cursor-pointer">
+            <label className="flex items-start gap-2.5 p-2.5 rounded-md border border-line hover:bg-surface-hover cursor-pointer transition-colors duration-100">
               <input
                 type="checkbox"
                 checked={attestations.ratesVerified}
@@ -226,16 +200,15 @@ export function CommentsChecklistTab({
                     ratesVerified: e.target.checked,
                   })
                 }
-                className="mt-0.5 h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#059669]"
+                className="mt-0.5 h-3.5 w-3.5 rounded border-line-strong accent-primary"
               />
-              <span className="text-xs text-[#334155] leading-snug">
-                I verified all quoted APRs, origination/annual fees, and
-                representative payment examples match ClearPath&apos;s active
-                Live Rate Card.
+              <span className="text-xs text-ink-secondary leading-snug">
+                Verified quoted APRs, fees, and representative payment examples
+                against ClearPath&apos;s active Live Rate Card.
               </span>
             </label>
 
-            <label className="flex items-start gap-2.5 p-2 rounded-md border border-[#E2E8F0] hover:bg-[#F8FAFC] cursor-pointer">
+            <label className="flex items-start gap-2.5 p-2.5 rounded-md border border-line hover:bg-surface-hover cursor-pointer transition-colors duration-100">
               <input
                 type="checkbox"
                 checked={attestations.disclosuresVerified}
@@ -245,78 +218,67 @@ export function CommentsChecklistTab({
                     disclosuresVerified: e.target.checked,
                   })
                 }
-                className="mt-0.5 h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#059669]"
+                className="mt-0.5 h-3.5 w-3.5 rounded border-line-strong accent-primary"
               />
-              <span className="text-xs text-[#334155] leading-snug">
-                I verified mandatory statutory disclosures, channel limits, and
-                promotional expiration dates are clear and conspicuous.
+              <span className="text-xs text-ink-secondary leading-snug">
+                Verified mandatory disclosures, channel constraints, and offer
+                expiration dates are clear and conspicuous.
               </span>
             </label>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* 2. Span-Anchored Threaded Comments */}
-      <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
-        <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <MessageSquare className="h-3.5 w-3.5 text-[#0F172A]" />
-            <h3 className="text-xs font-semibold text-[#0F172A]">
-              Review Thread ({detail.comments.length})
-            </h3>
-          </div>
-          <span className="text-[11px] text-[#64748B]">
-            Anchored to v{selectedVersion.versionNumber}
+      {/* 2. Review Thread */}
+      <section className="rounded-lg border border-line bg-surface overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-line-subtle bg-canvas flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-ink tabular-nums">
+            Comments ({detail.comments.length})
+          </h3>
+          <span className="text-xs text-ink-tertiary tabular-nums">
+            v{selectedVersion.versionNumber}
           </span>
         </div>
 
-        <div className="divide-y divide-[#F1F5F9]">
+        <div className="divide-y divide-line-subtle">
           {detail.comments.length === 0 ? (
-            <div className="p-5 text-center text-xs text-[#64748B]">
-              No comments yet. Anchor feedback to a specific phrase below to
-              eliminate email back-and-forth.
+            <div className="p-5 text-center text-xs text-ink-tertiary">
+              No comments yet. Anchor notes to a specific phrase below.
             </div>
           ) : (
             detail.comments.map((cmt: CommentDTO) => {
               const verNum = versionNumberById.get(cmt.assetVersionId);
               return (
-                <div key={cmt.id} className="p-3.5 space-y-2">
+                <div key={cmt.id} className="p-4 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-xs font-semibold text-[#0F172A] truncate">
+                    <div className="flex items-center gap-1.5 min-w-0 text-xs">
+                      <span className="font-medium text-ink truncate">
                         {cmt.authorName}
                       </span>
-                      <Badge tone="outline" size="xs">
-                        {ACTOR_ROLE_LABELS[cmt.authorRole]}
-                      </Badge>
-                      {verNum !== undefined && (
-                        <Badge tone="slate" size="xs" mono>
-                          v{verNum}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {cmt.isResolved && (
-                        <Badge tone="emerald" size="xs">
-                          Resolved
-                        </Badge>
-                      )}
-                      <span className="text-[11px] text-[#94A3B8]">
-                        {formatRelativeTime(cmt.createdAt)}
+                      <span className="text-ink-tertiary">
+                        · {ACTOR_ROLE_LABELS[cmt.authorRole]}
                       </span>
+                      {verNum !== undefined && (
+                        <span className="text-ink-tertiary tabular-nums">
+                          · v{verNum}
+                        </span>
+                      )}
                     </div>
+                    <span className="text-xs text-ink-muted shrink-0 tabular-nums">
+                      {formatRelativeTime(cmt.createdAt)}
+                    </span>
                   </div>
 
                   {cmt.quotedText && (
-                    <div className="px-2.5 py-1.5 rounded bg-[#F8FAFC] border-l-2 border-[#2563EB] flex items-start gap-1.5 text-[11.5px] text-[#475569]">
-                      <Quote className="h-3 w-3 text-[#2563EB] shrink-0 mt-0.5" />
+                    <div className="px-3 py-1.5 rounded bg-canvas border-l-2 border-line-strong flex items-start gap-1.5 text-xs text-ink-secondary">
+                      <Quote className="h-3 w-3 text-ink-tertiary shrink-0 mt-0.5" />
                       <span className="line-clamp-3 italic">
                         &ldquo;{cmt.quotedText}&rdquo;
                       </span>
                     </div>
                   )}
 
-                  <p className="text-xs text-[#334155] leading-relaxed whitespace-pre-wrap">
+                  <p className="text-xs text-ink-secondary leading-relaxed whitespace-pre-wrap">
                     {cmt.body}
                   </p>
                 </div>
@@ -328,32 +290,31 @@ export function CommentsChecklistTab({
         {/* Add Comment Composer */}
         <form
           onSubmit={(e) => void handleSubmitComment(e)}
-          className="p-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC] space-y-2.5"
+          className="p-4 border-t border-line-subtle bg-canvas space-y-3"
         >
           <div>
-            <FieldLabel htmlFor="comment-quote" className="text-[11px]">
-              Anchor to Exact Phrase (optional)
+            <FieldLabel htmlFor="comment-quote">
+              Anchor phrase (optional)
             </FieldLabel>
             <Input
               id="comment-quote"
               value={quotedText}
               onChange={(e) => setQuotedText(e.target.value)}
               placeholder='e.g. "instant funding" or "7.49% APR"'
-              className="h-8 text-xs bg-white"
             />
           </div>
 
           <div>
-            <FieldLabel htmlFor="comment-body" required className="text-[11px]">
-              Comment as {actorName} ({ACTOR_ROLE_LABELS[actorRole]})
+            <FieldLabel htmlFor="comment-body" required>
+              Add comment as {actorName}
             </FieldLabel>
             <Textarea
               id="comment-body"
               value={commentBody}
               onChange={(e) => setCommentBody(e.target.value)}
-              placeholder="Document exact wording adjustment or regulatory nuance..."
+              placeholder="Document exact copy change or statutory nuance..."
               rows={3}
-              className="text-xs bg-white min-h-[72px]"
+              className="min-h-[72px]"
             />
           </div>
 
@@ -366,11 +327,11 @@ export function CommentsChecklistTab({
               disabled={!commentBody.trim()}
             >
               <Send className="h-3 w-3" />
-              Post Comment
+              Post comment
             </Button>
           </div>
         </form>
-      </div>
+      </section>
     </div>
   );
 }

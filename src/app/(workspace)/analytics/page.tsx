@@ -1,13 +1,10 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  AlertTriangle,
-  BarChart3,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import { toast } from 'sonner';
+import { AlertTriangle, Download, Printer } from 'lucide-react';
 import type {
   AnalyticsDTO,
   AuditChainVerification,
@@ -20,7 +17,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/components/ui';
-import { useWorkspace } from '@/components/shell';
+import { PageHeaderActions, useWorkspace } from '@/components/shell';
 import { ThroughputScorecard } from '@/components/analytics/ThroughputScorecard';
 import { AuditLogTab } from '@/components/analytics/AuditLogTab';
 
@@ -29,19 +26,20 @@ interface AuditApiResponse {
   verification: AuditChainVerification;
 }
 
-type AnalyticsTab = 'scorecard' | 'audit';
+type ReportsTab = 'overview' | 'audit';
 
-function resolveTab(param: string | null): AnalyticsTab {
-  return param === 'audit' ? 'audit' : 'scorecard';
+function resolveTab(param: string | null): ReportsTab {
+  return param === 'audit' ? 'audit' : 'overview';
 }
 
 function AnalyticsPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { workspaceRevision } = useWorkspace();
+  const { actorName, actorRole, workspaceRevision, bumpWorkspaceRevision } =
+    useWorkspace();
 
   const tabParam = searchParams.get('tab');
-  const [activeTab, setActiveTab] = React.useState<AnalyticsTab>(() =>
+  const [activeTab, setActiveTab] = React.useState<ReportsTab>(() =>
     resolveTab(tabParam),
   );
 
@@ -50,6 +48,7 @@ function AnalyticsPageInner() {
   const [verification, setVerification] =
     React.useState<AuditChainVerification | null>(null);
   const [loading, setLoading] = React.useState(true);
+  const [exporting, setExporting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -65,7 +64,7 @@ function AnalyticsPageInner() {
       ]);
 
       if (!anRes.ok || !audRes.ok) {
-        throw new Error('Failed to load Throughput & Audit data.');
+        throw new Error('Failed to load reports and audit log.');
       }
 
       const [anData, audData] = await Promise.all([
@@ -81,7 +80,7 @@ function AnalyticsPageInner() {
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to load analytics and audit trail.',
+          : 'Unable to load reports and audit trail.',
       );
     } finally {
       if (!signal?.aborted) {
@@ -100,37 +99,77 @@ function AnalyticsPageInner() {
     const resolved = resolveTab(next);
     setActiveTab(resolved);
     router.replace(
-      resolved === 'scorecard' ? '/analytics' : `/analytics?tab=${resolved}`,
+      resolved === 'overview' ? '/analytics' : `/analytics?tab=${resolved}`,
       { scroll: false },
     );
   };
 
-  return (
-    <div className="max-w-[1440px] mx-auto px-4 lg:px-6 py-5 space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight text-[#0F172A]">
-            Throughput Scorecard &amp; Immutable Audit Log
-          </h1>
-          <p className="text-xs text-[#64748B] mt-0.5">
-            Live-computed operational velocity vs. ClearPath&apos;s legacy Excel
-            baseline, paired with a tamper-evident SHA-256 examiner ledger.
-          </p>
-        </div>
+  const handleExportJson = async () => {
+    setExporting(true);
+    try {
+      const query = new URLSearchParams({
+        logExport: '1',
+        actorName,
+        actorRole,
+      });
+      const res = await fetch(`/api/audit/export?${query.toString()}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        throw new Error(`Export failed (HTTP ${res.status})`);
+      }
+      const packet: unknown = await res.json();
+      const blob = new Blob([JSON.stringify(packet, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `clearpath-examiner-packet-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
 
+      bumpWorkspaceRevision();
+      toast.success('Examiner packet exported', {
+        description:
+          'Downloaded JSON packet with SHA-256 chain verification and active rate snapshot.',
+      });
+    } catch (err) {
+      toast.error('Failed to export JSON packet', {
+        description:
+          err instanceof Error ? err.message : 'Unable to reach export route.',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-6 lg:px-8 py-6 space-y-5">
+      <PageHeaderActions>
+        <Link
+          href="/audit/certificate"
+          className="h-8 px-2.5 rounded-md border border-line bg-surface hover:bg-surface-hover hover:border-line-strong text-[12.5px] font-medium text-ink inline-flex items-center gap-1.5 transition-colors duration-100 whitespace-nowrap"
+        >
+          <Printer className="h-3.5 w-3.5 text-ink-tertiary" />
+          Print Certificate
+        </Link>
         <Button
           variant="outline"
           size="sm"
-          onClick={() => void loadData()}
-          loading={loading}
+          loading={exporting}
+          onClick={() => void handleExportJson()}
         >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh Metrics
+          <Download className="h-3.5 w-3.5 text-ink-tertiary" />
+          Export JSON
         </Button>
-      </div>
+      </PageHeaderActions>
 
       {error && (
-        <div className="p-3.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] flex items-center justify-between gap-3">
+        <div className="p-3.5 rounded-lg bg-danger-bg border border-danger-border text-xs text-danger-text flex items-center justify-between gap-3">
           <span className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             {error}
@@ -141,23 +180,23 @@ function AnalyticsPageInner() {
         </div>
       )}
 
-      <Tabs value={activeTab} onValueChange={handleTabChange} variant="underline">
+      <Tabs
+        value={activeTab}
+        onValueChange={handleTabChange}
+        variant="underline"
+      >
         <TabsList>
-          <TabsTrigger value="scorecard">
-            <BarChart3 className="h-3.5 w-3.5" />
-            Throughput Scorecard
-          </TabsTrigger>
-          <TabsTrigger value="audit" badge={auditEvents.length}>
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Immutable Audit Log
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="audit" badge={auditEvents.length || undefined}>
+            Audit Log
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="scorecard" className="pt-4">
+        <TabsContent value="overview" className="pt-5">
           <ThroughputScorecard analytics={analytics} loading={loading} />
         </TabsContent>
 
-        <TabsContent value="audit" className="pt-4">
+        <TabsContent value="audit" className="pt-5">
           <AuditLogTab
             events={auditEvents}
             verification={verification}
@@ -173,8 +212,8 @@ export default function AnalyticsPage() {
   return (
     <React.Suspense
       fallback={
-        <div className="max-w-[1440px] mx-auto px-4 lg:px-6 py-8 text-xs text-[#64748B]">
-          Loading Throughput &amp; Audit dashboard...
+        <div className="max-w-6xl mx-auto px-6 lg:px-8 py-8 text-xs text-ink-tertiary">
+          Loading reports and audit trail...
         </div>
       }
     >

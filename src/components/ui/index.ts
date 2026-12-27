@@ -1,17 +1,16 @@
-export { Button, type ButtonProps, type ButtonVariant, type ButtonSize } from './button';
 export {
-  Badge,
-  SeverityBadge,
-  StatusBadge,
-  RiskTierBadge,
-  ProductBadge,
-  ChannelBadge,
-  getSeverityTone,
-  getAssetStatusTone,
-  getRiskTierTone,
-  type BadgeProps,
-  type BadgeTone,
-} from './badge';
+  Button,
+  type ButtonProps,
+  type ButtonVariant,
+  type ButtonSize,
+} from './button';
+export {
+  StatusDot,
+  getSeverityDotTone,
+  getAssetStatusDotTone,
+  type StatusDotProps,
+  type StatusDotTone,
+} from './status-dot';
 export {
   Card,
   CardHeader,
@@ -22,16 +21,60 @@ export {
 } from './card';
 export {
   Dialog,
+  DialogTrigger,
+  DialogPortal,
+  DialogClose,
+  DialogOverlay,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
   DialogBody,
   DialogFooter,
+  Sheet,
+  SheetTrigger,
+  SheetClose,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+  SheetBody,
+  SheetFooter,
   type DialogProps,
   type DialogContentProps,
   type DialogSize,
+  type SheetProps,
+  type SheetContentProps,
+  type SheetWidth,
 } from './dialog';
+export {
+  Popover,
+  PopoverTrigger,
+  PopoverAnchor,
+  PopoverClose,
+  PopoverContent,
+} from './popover';
+export {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuGroup,
+  DropdownMenuPortal,
+  DropdownMenuSub,
+  DropdownMenuRadioGroup,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  type DropdownMenuItemProps,
+} from './dropdown-menu';
+export {
+  TooltipProvider,
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+  SimpleTooltip,
+} from './tooltip';
 export {
   Tabs,
   TabsList,
@@ -52,10 +95,4 @@ export {
   type TextareaProps,
   type SelectProps,
 } from './input';
-export { Switch, type SwitchProps } from './switch';
-export {
-  ToastProvider,
-  useToast,
-  type ToastInput,
-  type ToastVariant,
-} from './toast';
+export { Switch, type SwitchProps, type SwitchTone } from './switch';

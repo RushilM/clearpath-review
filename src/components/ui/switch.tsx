@@ -3,6 +3,17 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
+export type SwitchTone =
+  | 'primary'
+  | 'slate'
+  | 'emerald'
+  | 'success'
+  | 'amber'
+  | 'warning'
+  | 'blue'
+  | 'info'
+  | 'danger';
+
 export interface SwitchProps
   extends Omit<
     React.ButtonHTMLAttributes<HTMLButtonElement>,
@@ -11,15 +22,20 @@ export interface SwitchProps
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   size?: 'sm' | 'md';
-  tone?: 'slate' | 'emerald' | 'amber' | 'blue';
+  tone?: SwitchTone;
   label?: string;
 }
 
-const ACTIVE_BG: Record<NonNullable<SwitchProps['tone']>, string> = {
-  slate: 'bg-[#0F172A]',
-  emerald: 'bg-[#059669]',
-  amber: 'bg-[#D97706]',
-  blue: 'bg-[#2563EB]',
+const ACTIVE_BG: Record<SwitchTone, string> = {
+  primary: 'bg-primary',
+  slate: 'bg-primary',
+  emerald: 'bg-success',
+  success: 'bg-success',
+  amber: 'bg-warning',
+  warning: 'bg-warning',
+  blue: 'bg-focus',
+  info: 'bg-focus',
+  danger: 'bg-danger',
 };
 
 export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
@@ -28,7 +44,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
       checked,
       onCheckedChange,
       size = 'md',
-      tone = 'slate',
+      tone = 'primary',
       label,
       disabled,
       className,
@@ -40,8 +56,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
     const autoId = React.useId();
     const controlId = id ?? autoId;
 
-    const trackClasses =
-      size === 'sm' ? 'h-4 w-7 p-0.5' : 'h-5 w-9 p-0.5';
+    const trackClasses = size === 'sm' ? 'h-4 w-7 p-0.5' : 'h-5 w-9 p-0.5';
     const thumbClasses =
       size === 'sm'
         ? cn('h-3 w-3', checked ? 'translate-x-3' : 'translate-x-0')
@@ -59,10 +74,10 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
           if (!disabled) onCheckedChange(!checked);
         }}
         className={cn(
-          'relative inline-flex shrink-0 items-center rounded-full transition-colors cursor-pointer',
+          'relative inline-flex shrink-0 items-center rounded-full transition-colors duration-100 ease-out cursor-pointer',
           'disabled:opacity-50 disabled:cursor-not-allowed',
           trackClasses,
-          checked ? ACTIVE_BG[tone] : 'bg-[#CBD5E1]',
+          checked ? ACTIVE_BG[tone] : 'bg-line-strong',
           className,
         )}
         {...props}
@@ -70,7 +85,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none block rounded-full bg-white shadow-[0_1px_2px_rgba(15,23,42,0.2)] transition-transform',
+            'pointer-events-none block rounded-full bg-surface transition-transform duration-100 ease-out',
             thumbClasses,
           )}
         />
@@ -85,7 +100,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         <label
           htmlFor={controlId}
           className={cn(
-            'text-xs font-medium text-[#334155] select-none',
+            'text-xs font-medium text-ink-secondary select-none',
             disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
           )}
         >

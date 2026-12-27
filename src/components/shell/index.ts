@@ -2,16 +2,20 @@ export {
   WorkspaceProvider,
   useWorkspace,
   useOptionalWorkspace,
+  PageHeaderActions,
+  PageHeaderTitle,
   PERSONA_PROFILES,
   WORKSPACE_PERSONAS,
-  EVALUATOR_TOUR_STEPS,
   DEFAULT_LLM_STATUS,
+  getPersonaBadgeCount,
   type WorkspacePersona,
   type PersonaProfile,
-  type EvaluatorTourStep,
+  type WorkspaceRoleCounts,
+  type SetPersonaOptions,
   type WorkspaceContextValue,
 } from './WorkspaceProvider';
-export { PersonaSwitcher } from './PersonaSwitcher';
-export { LlmStatusPopover } from './LlmStatusPopover';
-export { EvaluatorTourPill } from './EvaluatorTourPill';
 export { AppShell } from './AppShell';
+export { AccountSwitcher } from './AccountSwitcher';
+export { CommandPalette } from './CommandPalette';
+export { AiSettingsDialog } from './AiSettingsDialog';
+export { HelpGuideDialog } from './HelpGuideDialog';

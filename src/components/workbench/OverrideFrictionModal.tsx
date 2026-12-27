@@ -2,9 +2,11 @@
 
 import * as React from 'react';
 import { AlertTriangle, Lock, ShieldAlert } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   DISMISS_RATIONALE_CODE_VALUES,
   DISMISS_RATIONALE_LABELS,
+  SEVERITY_LABELS,
   type DismissRationaleCode,
 } from '@/lib/domain/enums';
 import {
@@ -14,9 +16,8 @@ import {
 } from '@/lib/domain/state-machine';
 import type { FindingDTO } from '@/lib/domain/types';
 import { cn } from '@/lib/utils';
-import { Badge, SeverityBadge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import {
+  Button,
   Dialog,
   DialogBody,
   DialogContent,
@@ -24,10 +25,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { FieldLabel, Select, Textarea } from '@/components/ui/input';
-import { useToast } from '@/components/ui/toast';
-import { useWorkspace } from '@/components/shell/WorkspaceProvider';
+  FieldLabel,
+  Select,
+  StatusDot,
+  Textarea,
+  getSeverityDotTone,
+} from '@/components/ui';
+import { useWorkspace } from '@/components/shell';
 
 interface OverrideFrictionModalProps {
   finding: FindingDTO | null;
@@ -41,7 +45,6 @@ export function OverrideFrictionModal({
   onDismissed,
 }: OverrideFrictionModalProps) {
   const { actorName, actorRole, personaProfile, setPersona } = useWorkspace();
-  const { toast } = useToast();
 
   const [rationaleCode, setRationaleCode] =
     React.useState<DismissRationaleCode>('FALSE_POSITIVE_CONTEXT');
@@ -80,10 +83,8 @@ export function OverrideFrictionModal({
 
   const handleSubmit = async () => {
     if (!validation.valid) {
-      toast({
-        title: 'Override Friction Gate blocked submission',
+      toast.warning('Override requirements not met', {
         description: validation.reason,
-        variant: 'warning',
       });
       return;
     }
@@ -106,27 +107,21 @@ export function OverrideFrictionModal({
 
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        toast({
-          title: 'Could not dismiss finding',
+        toast.error('Could not dismiss finding', {
           description: data.error || `Server returned HTTP ${res.status}`,
-          variant: 'error',
         });
         return;
       }
 
-      toast({
-        title: `Finding ${finding.ruleId} dismissed`,
-        description: `Override rationale (${DISMISS_RATIONALE_LABELS[rationaleCode]}) recorded in the 25-month SHA-256 audit chain.`,
-        variant: 'success',
+      toast.success(`Finding ${finding.ruleId} overridden`, {
+        description: `${DISMISS_RATIONALE_LABELS[rationaleCode]} logged to the immutable audit trail.`,
       });
       await onDismissed();
       onClose();
     } catch (err) {
-      toast({
-        title: 'Dismissal request failed',
+      toast.error('Dismissal request failed', {
         description:
           err instanceof Error ? err.message : 'Unable to reach server.',
-        variant: 'error',
       });
     } finally {
       setSubmitting(false);
@@ -142,63 +137,61 @@ export function OverrideFrictionModal({
     >
       <DialogContent size="md">
         <DialogHeader>
-          <div className="flex items-center gap-2 mb-1">
-            <SeverityBadge severity={finding.severity} size="xs" />
-            <Badge tone="slate" size="xs" mono>
-              {finding.ruleId}
-            </Badge>
+          <div className="flex items-center gap-2.5 mb-1 text-xs text-ink-tertiary">
+            <StatusDot
+              tone={getSeverityDotTone(finding.severity)}
+              label={SEVERITY_LABELS[finding.severity]}
+              emphasis="semantic"
+            />
+            <span className="tabular-nums">{finding.ruleId}</span>
             {nonWaivable && (
-              <Badge tone="rose" size="xs">
-                Non-Waivable Hard-Stop
-              </Badge>
+              <span className="text-danger-text font-medium">
+                · Non-waivable hard-stop
+              </span>
             )}
           </div>
-          <DialogTitle>Override Friction Gate · Dismiss Finding</DialogTitle>
+          <DialogTitle>Dismiss or override finding</DialogTitle>
           <DialogDescription>{finding.title}</DialogDescription>
         </DialogHeader>
 
         <DialogBody className="space-y-4">
           {/* Statutory Citation & Policy Requirement */}
-          <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-1.5">
-            <div className="font-mono text-[11px] font-semibold text-[#334155]">
+          <div className="rounded-lg border border-line bg-canvas p-3.5 space-y-1.5">
+            <div className="text-xs font-medium text-ink tabular-nums">
               {finding.statutoryCitation}
             </div>
-            <p className="text-xs text-[#475569] leading-relaxed">
+            <p className="text-xs text-ink-secondary leading-relaxed">
               {policy.summary}
             </p>
           </div>
 
           {/* Non-Waivable Warning */}
           {nonWaivable && (
-            <div className="rounded-md border border-[#FECACA] bg-[#FEF2F2] p-3 flex items-start gap-2.5 text-xs text-[#991B1B]">
-              <ShieldAlert className="h-4 w-4 text-[#DC2626] shrink-0 mt-0.5" />
-              <div>
-                <strong>{finding.ruleId} cannot be risk-accepted.</strong>{' '}
-                <code className="font-mono text-[11px]">
-                  RISK_ACCEPTED_LEGAL_COUNSEL
-                </code>{' '}
-                is strictly disabled. Remediate the copy, or document verified{' '}
-                <code className="font-mono text-[11px]">
-                  FALSE_POSITIVE_CONTEXT
-                </code>{' '}
-                (&gt;= 40 characters) as Legal Counsel.
+            <div className="rounded-lg border border-danger-border bg-danger-bg p-3.5 flex items-start gap-2.5 text-xs text-danger-text">
+              <ShieldAlert className="h-4 w-4 text-danger shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <strong className="font-semibold">
+                  {finding.ruleId} cannot be risk-accepted.
+                </strong>{' '}
+                Legal risk acceptance is disabled for this rule. Remediate the
+                copy, or document verified false-positive context (at least 40
+                characters) as Legal Counsel.
               </div>
             </div>
           )}
 
           {/* Role Gate Enforcement */}
           {!roleAllowed && (
-            <div className="rounded-md border border-[#FDE68A] bg-[#FFFBEB] p-3 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-start gap-2 text-xs text-[#92400E] min-w-0 flex-1">
-                <Lock className="h-4 w-4 text-[#D97706] shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-semibold">
+            <div className="rounded-lg border border-warning-border bg-warning-bg p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 text-xs text-warning-text min-w-0 flex-1">
+                <Lock className="h-4 w-4 text-warning shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <span className="font-medium">
                     {requiresLegalOnly
-                      ? 'Legal Approver authority required.'
+                      ? 'Legal Counsel authority required.'
                       : 'Compliance or Legal authority required.'}
                   </span>{' '}
-                  Currently acting as <strong>{personaProfile.shortLabel}</strong>{' '}
-                  ({actorName}).
+                  Currently acting as {personaProfile.fullLabel} ({actorName}).
                 </div>
               </div>
               <Button
@@ -209,10 +202,11 @@ export function OverrideFrictionModal({
                     requiresLegalOnly
                       ? 'LEGAL_APPROVER'
                       : 'COMPLIANCE_REVIEWER',
+                    { stayOnCurrentPage: true },
                   )
                 }
               >
-                Switch to {requiresLegalOnly ? 'Legal' : 'Compliance'}
+                Switch to {requiresLegalOnly ? 'Legal Counsel' : 'Compliance'}
               </Button>
             </div>
           )}
@@ -220,7 +214,7 @@ export function OverrideFrictionModal({
           {/* Rationale Code Selector */}
           <div>
             <FieldLabel htmlFor="override-rationale-code" required>
-              Override / Dismissal Rationale Code
+              Override rationale
             </FieldLabel>
             <Select
               id="override-rationale-code"
@@ -237,7 +231,7 @@ export function OverrideFrictionModal({
                 return (
                   <option key={code} value={code} disabled={forbidden}>
                     {DISMISS_RATIONALE_LABELS[code]}
-                    {forbidden ? ' (Forbidden — Non-Waivable)' : ''}
+                    {forbidden ? ' (Not permitted — non-waivable)' : ''}
                   </option>
                 );
               })}
@@ -246,18 +240,18 @@ export function OverrideFrictionModal({
 
           {/* Written Justification Note */}
           <div>
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center justify-between mb-1.5">
               <FieldLabel
                 htmlFor="override-rationale-note"
                 required={minLen > 0}
                 className="mb-0"
               >
-                Examiner-Defensible Justification Note
+                Written justification
               </FieldLabel>
               <span
                 className={cn(
-                  'font-mono text-[11px] tabular-nums',
-                  noteMet ? 'text-[#047857] font-medium' : 'text-[#D97706]',
+                  'text-xs tabular-nums',
+                  noteMet ? 'text-success-text font-medium' : 'text-ink-tertiary',
                 )}
               >
                 {trimmedLen}
@@ -273,14 +267,14 @@ export function OverrideFrictionModal({
               error={roleAllowed && minLen > 0 && trimmedLen > 0 && !noteMet}
               placeholder={
                 nonWaivable
-                  ? 'Provide detailed factual verification (>= 40 chars) explaining why this trigger is a verified false positive...'
-                  : 'Document exact statutory basis or adjacent disclosure context for regulatory examination...'
+                  ? 'Provide detailed factual verification (at least 40 characters) explaining why this trigger is a verified false positive...'
+                  : 'Document exact statutory basis or adjacent disclosure context for examiner records...'
               }
             />
             {!validation.valid && roleAllowed && trimmedLen > 0 && (
-              <p className="mt-1.5 text-[11.5px] text-[#DC2626] flex items-center gap-1">
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-                {validation.reason}
+              <p className="mt-1.5 text-xs text-danger-text flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" />
+                <span>{validation.reason}</span>
               </p>
             )}
           </div>
@@ -291,13 +285,13 @@ export function OverrideFrictionModal({
             Cancel
           </Button>
           <Button
-            variant="destructive"
+            variant="danger"
             size="sm"
             loading={submitting}
             disabled={!validation.valid}
             onClick={() => void handleSubmit()}
           >
-            Record Override & Dismiss
+            Record override
           </Button>
         </DialogFooter>
       </DialogContent>

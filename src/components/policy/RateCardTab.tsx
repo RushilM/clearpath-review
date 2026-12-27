@@ -2,15 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Calendar,
-  Edit3,
-  Flame,
-  Layers,
-  Radar,
-} from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { Product } from '@/lib/domain/enums';
 import type {
   RateCardCascadeResult,
@@ -21,18 +13,8 @@ import {
   formatAprRange,
   formatCurrency,
   formatDateShort,
-  formatRelativeTime,
 } from '@/lib/utils';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  ProductBadge,
-} from '@/components/ui';
+import { Button, StatusDot } from '@/components/ui';
 import { BlastRadiusModal } from '@/components/policy/BlastRadiusModal';
 
 interface RateCardTabProps {
@@ -65,7 +47,7 @@ export function RateCardTab({
         {[1, 2, 3].map((k) => (
           <div
             key={k}
-            className="h-72 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] animate-pulse"
+            className="h-64 rounded-lg border border-line bg-canvas animate-pulse"
           />
         ))}
       </div>
@@ -73,198 +55,189 @@ export function RateCardTab({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Post-Cascade Summary Banner with 1-Click Links to Newly Flagged Stale Assets */}
+    <div className="space-y-5">
+      {/* Post-Cascade Summary Callout */}
       {lastCascade && (
-        <Card className="border-[#FECACA] bg-[#FEF2F2]/60">
-          <CardContent className="py-3.5 px-4 space-y-2.5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <Flame className="h-5 w-5 text-[#DC2626] shrink-0 mt-0.5" />
-                <div>
-                  <div className="text-[13px] font-semibold text-[#991B1B]">
-                    Rate-Card Cascade Executed — {lastCascade.productName} v
-                    {lastCascade.nextVersion} Live
-                  </div>
-                  <p className="text-xs text-[#7F1D1D] mt-0.5">
-                    Atomically flipped{' '}
-                    <span className="font-mono font-semibold">
-                      {lastCascade.affectedCount}
-                    </span>{' '}
-                    live asset(s) ({lastCascade.ownedAffectedCount} owned ·{' '}
-                    {lastCascade.affiliateAffectedCount} affiliate) to{' '}
-                    <span className="font-mono">STALE_RATE_DRIFT</span> with 4h
-                    remediation SLAs and pre-drafted partner notices.
-                  </p>
-                </div>
-              </div>
-              <Link
-                href="/affiliates"
-                className="h-8 px-3 rounded-md bg-[#DC2626] text-white hover:bg-[#B91C1C] inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
-              >
-                <Radar className="h-3.5 w-3.5" />
-                Inspect Affiliate Drift
-              </Link>
+        <div className="rounded-lg border border-warning-border bg-warning-bg p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <StatusDot
+                tone="warning"
+                emphasis="semantic"
+                label={`${lastCascade.productName} rate card v${lastCascade.nextVersion} published`}
+              />
+              <p className="text-xs text-ink-secondary leading-relaxed tabular-nums">
+                Flagged {lastCascade.affectedCount} live placement
+                {lastCascade.affectedCount === 1 ? '' : 's'} (
+                {lastCascade.ownedAffectedCount} owned ·{' '}
+                {lastCascade.affiliateAffectedCount} affiliate) as stale rate
+                drift with 4-hour remediation SLAs.
+              </p>
             </div>
+            <Link
+              href="/affiliates"
+              className="h-7 px-2.5 rounded-md border border-line bg-surface hover:bg-surface-hover text-xs font-medium text-ink inline-flex items-center gap-1 transition-colors duration-100"
+            >
+              Inspect partner drift
+              <ArrowUpRight className="h-3.5 w-3.5 text-ink-tertiary" />
+            </Link>
+          </div>
 
-            {lastCascade.affectedAssets.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pl-7">
-                {lastCascade.affectedAssets.map((item) => (
-                  <Link
-                    key={item.assetId}
-                    href={`/assets/${encodeURIComponent(item.assetId)}`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-[#FECACA] hover:bg-[#FEF2F2] text-[11px] font-medium text-[#991B1B] transition-colors"
-                  >
-                    <span className="font-mono font-semibold">
-                      {item.assetCode}
-                    </span>
-                    <span className="truncate max-w-[180px]">{item.title}</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </Link>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+          {lastCascade.affectedAssets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {lastCascade.affectedAssets.map((item) => (
+                <Link
+                  key={item.assetId}
+                  href={`/assets/${encodeURIComponent(item.assetId)}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface border border-line hover:border-line-strong text-xs text-ink transition-colors duration-100"
+                >
+                  <span className="text-ink-tertiary tabular-nums">
+                    {item.assetCode}
+                  </span>
+                  <span className="truncate max-w-[180px] font-medium">
+                    {item.title}
+                  </span>
+                  <ArrowUpRight className="h-3 w-3 text-ink-tertiary shrink-0" />
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
-      {/* 3 Product Rate Cards */}
+      {/* Flat Hairline Product Rate Cards */}
       {rateCards.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center text-xs text-[#64748B]">
-            <AlertTriangle className="h-5 w-5 text-[#94A3B8] mx-auto mb-2" />
-            No live rate cards found in this workspace.
-          </CardContent>
-        </Card>
+        <div className="rounded-lg border border-line bg-surface py-12 text-center text-xs text-ink-tertiary">
+          No active rate cards found in this workspace.
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {rateCards.map((rc) => (
-            <Card key={rc.id} className="flex flex-col">
-              <CardHeader className="py-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <ProductBadge product={rc.product} />
-                    <Badge tone="slate" size="xs" mono>
-                      {rc.id} · v{rc.version}
-                    </Badge>
-                  </div>
-                  <CardTitle className="truncate">{rc.productName}</CardTitle>
-                </div>
+          {rateCards.map((rc) => {
+            const linkedCount = rc.linkedLiveAssetCount ?? 0;
 
-                {canEdit && (
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    onClick={() => setEditingCard(rc)}
-                  >
-                    <Edit3 className="h-3 w-3" />
-                    Edit Rate
-                  </Button>
-                )}
-              </CardHeader>
+            return (
+              <section
+                key={rc.id}
+                className="rounded-lg border border-line bg-surface flex flex-col justify-between"
+              >
+                <div className="p-5 space-y-4">
+                  {/* Card Header */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="text-[15px] font-semibold text-ink truncate">
+                        {rc.productName}
+                      </h2>
+                      <p className="text-xs text-ink-tertiary tabular-nums mt-0.5">
+                        Version v{rc.version} · Effective{' '}
+                        {formatDateShort(rc.effectiveAt)}
+                      </p>
+                    </div>
 
-              <CardContent className="flex-1 space-y-4">
-                {/* Primary Rate Readout */}
-                <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
-                    {rc.product === Product.CREDIT_CARD
-                      ? 'Intro & Variable Go-To APR'
-                      : rc.product === Product.MORTGAGE_PREQUAL
-                        ? 'Note Rate & Published APR'
-                        : 'Fixed APR Range'}
+                    {canEdit && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setEditingCard(rc)}
+                      >
+                        Update Rate
+                      </Button>
+                    )}
                   </div>
 
-                  {rc.product === Product.CREDIT_CARD ? (
-                    <div className="space-y-0.5">
-                      <div className="font-mono text-lg font-bold text-[#0F172A] tabular-nums">
-                        {formatApr(rc.introApr, 0)} Intro ({rc.introMonths ?? 0}
-                        m)
-                      </div>
-                      <div className="font-mono text-xs text-[#334155] tabular-nums">
-                        Then {formatAprRange(rc.minApr, rc.maxApr)} variable
-                      </div>
-                    </div>
-                  ) : rc.product === Product.MORTGAGE_PREQUAL ? (
-                    <div className="space-y-0.5">
-                      <div className="font-mono text-lg font-bold text-[#0F172A] tabular-nums">
-                        {formatApr(rc.baseRate)} Rate / {formatApr(rc.minApr)}{' '}
-                        APR
-                      </div>
-                      <div className="text-[11px] text-[#475569]">
-                        30-Year Fixed Conforming Benchmark
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="font-mono text-xl font-bold text-[#0F172A] tabular-nums">
-                      {formatAprRange(rc.minApr, rc.maxApr)}
-                    </div>
-                  )}
-                </div>
-
-                {/* Key Terms Grid */}
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-2.5 rounded-md border border-[#E2E8F0] bg-white">
-                    <div className="text-[10.5px] text-[#64748B]">
+                  {/* Primary APR Readout */}
+                  <div className="pt-3 border-t border-line-subtle space-y-1">
+                    <div className="text-xs text-ink-tertiary">
                       {rc.product === Product.CREDIT_CARD
-                        ? 'Annual Fee'
-                        : rc.product === Product.PERSONAL_LOAN
-                          ? 'Origination Fee'
-                          : 'Rep. Monthly P&I'}
+                        ? 'Intro & variable APR'
+                        : rc.product === Product.MORTGAGE_PREQUAL
+                          ? 'Note rate & published APR'
+                          : 'Fixed APR range'}
                     </div>
-                    <div className="font-mono font-semibold text-[#0F172A] tabular-nums mt-0.5">
-                      {rc.product === Product.CREDIT_CARD
-                        ? formatCurrency(rc.annualFee ?? 0)
-                        : rc.product === Product.PERSONAL_LOAN
-                          ? `${rc.originationFeeMinPct ?? 0}%–${rc.originationFeeMaxPct ?? 0}%`
-                          : `${formatCurrency(rc.repMonthlyPayment, { decimals: 2 })}/mo`}
-                    </div>
+
+                    {rc.product === Product.CREDIT_CARD ? (
+                      <div>
+                        <div className="text-xl font-semibold text-ink tabular-nums tracking-[-0.02em]">
+                          {formatApr(rc.introApr, 0)} intro (
+                          {rc.introMonths ?? 0} mo)
+                        </div>
+                        <div className="text-xs text-ink-secondary tabular-nums mt-0.5">
+                          Then {formatAprRange(rc.minApr, rc.maxApr)} variable
+                        </div>
+                      </div>
+                    ) : rc.product === Product.MORTGAGE_PREQUAL ? (
+                      <div>
+                        <div className="text-xl font-semibold text-ink tabular-nums tracking-[-0.02em]">
+                          {formatApr(rc.baseRate)} / {formatApr(rc.minApr)} APR
+                        </div>
+                        <div className="text-xs text-ink-secondary mt-0.5">
+                          30-year fixed conforming benchmark
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xl font-semibold text-ink tabular-nums tracking-[-0.02em]">
+                        {formatAprRange(rc.minApr, rc.maxApr)}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="p-2.5 rounded-md border border-[#E2E8F0] bg-white">
-                    <div className="text-[10.5px] text-[#64748B]">
-                      {rc.repMonthlyPayment !== null &&
-                      rc.product === Product.PERSONAL_LOAN
-                        ? 'Rep. Payment'
-                        : 'Promo Expiry'}
+                  {/* Representative Terms & Payment */}
+                  <dl className="grid grid-cols-2 gap-3 pt-3 border-t border-line-subtle text-xs">
+                    <div>
+                      <dt className="text-ink-tertiary">
+                        {rc.product === Product.CREDIT_CARD
+                          ? 'Annual fee'
+                          : rc.product === Product.PERSONAL_LOAN
+                            ? 'Origination fee'
+                            : 'Monthly P&I'}
+                      </dt>
+                      <dd className="font-medium text-ink tabular-nums mt-0.5">
+                        {rc.product === Product.CREDIT_CARD
+                          ? formatCurrency(rc.annualFee ?? 0)
+                          : rc.product === Product.PERSONAL_LOAN
+                            ? `${rc.originationFeeMinPct ?? 0}%–${rc.originationFeeMaxPct ?? 0}%`
+                            : `${formatCurrency(rc.repMonthlyPayment, { decimals: 2 })}/mo`}
+                      </dd>
                     </div>
-                    <div className="font-mono font-semibold text-[#0F172A] tabular-nums mt-0.5">
-                      {rc.repMonthlyPayment !== null &&
-                      rc.product === Product.PERSONAL_LOAN
-                        ? `${formatCurrency(rc.repMonthlyPayment, { decimals: 2 })}/mo`
-                        : rc.promoExpiresAt
-                          ? formatDateShort(rc.promoExpiresAt)
-                          : 'Evergreen'}
+
+                    <div>
+                      <dt className="text-ink-tertiary">
+                        {rc.product === Product.PERSONAL_LOAN &&
+                        rc.repMonthlyPayment !== null
+                          ? 'Rep. payment'
+                          : 'Promo expiry'}
+                      </dt>
+                      <dd className="font-medium text-ink tabular-nums mt-0.5">
+                        {rc.product === Product.PERSONAL_LOAN &&
+                        rc.repMonthlyPayment !== null
+                          ? `${formatCurrency(rc.repMonthlyPayment, { decimals: 2 })}/mo`
+                          : rc.promoExpiresAt
+                            ? formatDateShort(rc.promoExpiresAt)
+                            : 'Evergreen'}
+                      </dd>
                     </div>
+                  </dl>
+
+                  {/* Representative Reg Z Example */}
+                  <div className="rounded-md border border-line-subtle bg-canvas p-3">
+                    <div className="text-[11.5px] font-medium text-ink-tertiary mb-1">
+                      Representative example
+                    </div>
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      {rc.repExampleText}
+                    </p>
                   </div>
                 </div>
 
-                {/* Representative Reg Z Example */}
-                <div className="space-y-1">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
-                    Verified Representative Example
-                  </div>
-                  <p className="text-xs text-[#334155] leading-relaxed bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-2.5">
-                    {rc.repExampleText}
-                  </p>
+                {/* Footer Metadata */}
+                <div className="px-5 py-3 border-t border-line-subtle bg-canvas rounded-b-lg flex items-center justify-between gap-2 text-xs text-ink-tertiary tabular-nums">
+                  <span>
+                    {linkedCount} live placement{linkedCount === 1 ? '' : 's'}
+                  </span>
+                  <span>Updated {formatDateShort(rc.updatedAt)}</span>
                 </div>
-              </CardContent>
-
-              <CardFooter className="py-2.5 px-4 text-[11px] text-[#64748B]">
-                <span className="inline-flex items-center gap-1.5 font-medium text-[#0F172A]">
-                  <Layers className="h-3.5 w-3.5 text-[#2563EB]" />
-                  <span className="font-mono tabular-nums">
-                    {rc.linkedLiveAssetCount ?? 0}
-                  </span>{' '}
-                  linked live asset
-                  {(rc.linkedLiveAssetCount ?? 0) === 1 ? '' : 's'}
-                </span>
-                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                  <Calendar className="h-3 w-3" />
-                  Updated {formatRelativeTime(rc.updatedAt)}
-                </span>
-              </CardFooter>
-            </Card>
-          ))}
+              </section>
+            );
+          })}
         </div>
       )}
 

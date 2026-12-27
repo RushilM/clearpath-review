@@ -1,9 +1,16 @@
 'use client';
 
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
-import type { AnalyticsDTO, LlmStatusDTO } from '@/lib/domain/types';
-import { useToast } from '@/components/ui/toast';
+import { Toaster, toast as sonnerToast } from 'sonner';
+import type {
+  AffiliatePartnerDTO,
+  AssetSummaryDTO,
+  LlmStatusDTO,
+  ReviewerDTO,
+} from '@/lib/domain/types';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 export type WorkspacePersona =
   | 'COMPLIANCE_REVIEWER'
@@ -17,6 +24,9 @@ export interface PersonaProfile {
   fullLabel: string;
   actorName: string;
   title: string;
+  initials: string;
+  homeRoute: string;
+  scopeSummary: string;
   description: string;
   dotColorClass: string;
 }
@@ -32,86 +42,99 @@ export const PERSONA_PROFILES: Record<WorkspacePersona, PersonaProfile> = {
   COMPLIANCE_REVIEWER: {
     role: 'COMPLIANCE_REVIEWER',
     shortLabel: 'Compliance',
-    fullLabel: 'Compliance Reviewer',
+    fullLabel: 'Compliance Analyst',
     actorName: 'Maya Patel',
-    title: 'Senior Compliance Analyst',
-    description: 'Triage all tiers, batch-approve Tier 0, and escalate legal blockers.',
-    dotColorClass: 'bg-[#2563EB]',
+    title: 'Compliance Analyst',
+    initials: 'MP',
+    homeRoute: '/queue',
+    scopeSummary: 'Daily review inbox, rates & policy',
+    description:
+      'Triage daily submissions, batch-approve routine ads, and maintain live rates.',
+    dotColorClass: 'bg-info',
   },
   LEGAL_APPROVER: {
     role: 'LEGAL_APPROVER',
     shortLabel: 'Legal',
-    fullLabel: 'Legal Approver',
+    fullLabel: 'Legal Counsel',
     actorName: 'Elena Vance, Esq.',
-    title: 'Associate General Counsel',
-    description: 'Tier-2 Legal escalations, final sign-off, and Critical override authority.',
-    dotColorClass: 'bg-[#DC2626]',
+    title: 'Legal Counsel',
+    initials: 'EV',
+    homeRoute: '/escalations',
+    scopeSummary: 'High-risk escalations & sign-off',
+    description:
+      'Evaluate escalated legal blockers, critical overrides, and audit readiness.',
+    dotColorClass: 'bg-danger',
   },
   MARKETER: {
     role: 'MARKETER',
     shortLabel: 'Marketer',
     fullLabel: 'Growth Marketer',
     actorName: 'Alex Rivera',
-    title: 'Growth Marketing Lead',
-    description: 'Shift-left Pre-Flight drafting, CSV/email intake, and v(n+1) revisions.',
-    dotColorClass: 'bg-[#059669]',
+    title: 'Growth Marketer',
+    initials: 'AR',
+    homeRoute: '/campaigns',
+    scopeSummary: 'Draft campaigns & fix blockers',
+    description:
+      'Draft compliant campaigns, resolve revisions, and reuse approved copy.',
+    dotColorClass: 'bg-success',
   },
   AFFILIATE_OPS: {
     role: 'AFFILIATE_OPS',
     shortLabel: 'Affiliate Ops',
-    fullLabel: 'Affiliate Operations',
+    fullLabel: 'Affiliate Ops',
     actorName: 'Samira Chen',
-    title: 'Partner Compliance Ops',
-    description: 'Live partner URL scans, drift remediation notices, and portal links.',
-    dotColorClass: 'bg-[#D97706]',
+    title: 'Affiliate Ops',
+    initials: 'SC',
+    homeRoute: '/affiliates',
+    scopeSummary: 'Partner drift & expirations',
+    description:
+      'Monitor external publisher pages, send notices, and manage expirations.',
+    dotColorClass: 'bg-warning',
   },
 };
 
-export interface EvaluatorTourStep {
-  id: string;
-  order: number;
-  title: string;
-  href: string;
-  description: string;
+export interface WorkspaceRoleCounts {
+  /** Maya Patel — Total actionable inbox items (Tier-0 + active Tier-1/Stale/Expiring) */
+  complianceInbox: number | null;
+  /** Maya Patel — Routine Tier-0 ads ready for fast-track approval */
+  complianceTier0: number | null;
+  /** Maya Patel — Non-Tier-0 primary active inbox items */
+  compliancePrimary: number | null;
+  /** Elena Vance, Esq. — Escalated & Tier-2 legal-gated items */
+  legalEscalations: number | null;
+  /** Alex Rivera — Owned marketing campaigns needing revision */
+  marketerRevisions: number | null;
+  /** Samira Chen — Affiliate partners with active drift */
+  affiliateDrifted: number | null;
+  /** Samira Chen — Expiring soon or expired approvals */
+  affiliateExpiring: number | null;
 }
 
-export const EVALUATOR_TOUR_STEPS: readonly EvaluatorTourStep[] = [
-  {
-    id: 'batch-approve-tier0',
-    order: 1,
-    title: 'Batch-Approve Tier 0 & Reg Z Precision',
-    href: '/queue',
-    description: 'Fast-track APR-only Search Ad beside flagged $0-fee Card ad',
-  },
-  {
-    id: 'delta-diff-precedents',
-    order: 2,
-    title: 'Review v1→v2 Delta Diff & Precedents',
-    href: '/assets/CP-2026-003',
-    description: 'See collapsed "Verified in v1" blocks & 1-click UDAAP rewrite',
-  },
-  {
-    id: 'rate-card-cascade',
-    order: 3,
-    title: 'Trigger Live Rate-Card Blast Radius',
-    href: '/policy',
-    description: 'Raise Personal Loan APR (7.49% → 7.99%) to cascade stale drift',
-  },
-  {
-    id: 'affiliate-cloak-scan',
-    order: 4,
-    title: 'Scan Cloaked Affiliate & Partner Link',
-    href: '/affiliates',
-    description: 'Re-scan FastLoansReview.io for hidden markup & partner portal',
-  },
-  {
-    id: 'import-export-audit',
-    order: 5,
-    title: 'Import Excel/Email & Export Reg N Audit',
-    href: '/submit',
-    description: 'Import 5-row CSV or forwarded email, then export SHA-256 packet',
-  },
-] as const;
+const INITIAL_COUNTS: WorkspaceRoleCounts = {
+  complianceInbox: null,
+  complianceTier0: null,
+  compliancePrimary: null,
+  legalEscalations: null,
+  marketerRevisions: null,
+  affiliateDrifted: null,
+  affiliateExpiring: null,
+};
+
+export function getPersonaBadgeCount(
+  role: WorkspacePersona,
+  counts: WorkspaceRoleCounts,
+): number | null {
+  switch (role) {
+    case 'COMPLIANCE_REVIEWER':
+      return counts.complianceInbox;
+    case 'LEGAL_APPROVER':
+      return counts.legalEscalations;
+    case 'MARKETER':
+      return counts.marketerRevisions;
+    case 'AFFILIATE_OPS':
+      return counts.affiliateDrifted;
+  }
+}
 
 export const DEFAULT_LLM_STATUS: LlmStatusDTO = {
   mode: 'DETERMINISTIC_ONLY',
@@ -159,8 +182,11 @@ export const DEFAULT_LLM_STATUS: LlmStatusDTO = {
 };
 
 const PERSONA_STORAGE_KEY = 'clearpath_active_persona';
-const TOUR_STEPS_STORAGE_KEY = 'clearpath_tour_completed_v1';
-const TOUR_DISMISSED_STORAGE_KEY = 'clearpath_tour_dismissed_v1';
+
+export interface SetPersonaOptions {
+  silent?: boolean;
+  stayOnCurrentPage?: boolean;
+}
 
 export interface WorkspaceContextValue {
   // Active Persona
@@ -168,38 +194,56 @@ export interface WorkspaceContextValue {
   personaProfile: PersonaProfile;
   actorName: string;
   actorRole: WorkspacePersona;
-  setPersona: (persona: WorkspacePersona, options?: { silent?: boolean }) => void;
+  setPersona: (persona: WorkspacePersona, options?: SetPersonaOptions) => void;
 
   // LLM / OAuth Status
   llmStatus: LlmStatusDTO;
   llmStatusLoading: boolean;
   refreshLlmStatus: () => Promise<void>;
 
-  // Live Sidebar Counts
+  // Live Role Counts & Workspace Data
+  counts: WorkspaceRoleCounts;
   activeQueueCount: number | null;
   openDriftCount: number | null;
+  reviewers: ReviewerDTO[];
+  workspaceAssets: AssetSummaryDTO[];
   refreshWorkspaceCounts: () => Promise<void>;
+  refreshReviewers: () => Promise<void>;
 
-  // Global Workspace Revision & Demo Reset
+  // Global Workspace Revision & Reset
   workspaceRevision: number;
   bumpWorkspaceRevision: () => void;
   resettingDemo: boolean;
+  resetWorkspace: () => Promise<boolean>;
   resetDemoData: () => Promise<boolean>;
 
-  // Evaluator Walkthrough Milestones
-  completedSteps: Set<string>;
-  markStepDone: (stepId: string) => void;
-  toggleStepDone: (stepId: string) => void;
-  resetTourSteps: () => void;
-  tourDismissed: boolean;
-  setTourDismissed: (dismissed: boolean) => void;
-
-  // Keyboard Shortcuts Modal
+  // Global Modal / Drawer Controls
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  aiSettingsOpen: boolean;
+  setAiSettingsOpen: (open: boolean) => void;
+  helpGuideOpen: boolean;
+  setHelpGuideOpen: (open: boolean) => void;
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
+  teamDrawerOpen: boolean;
+  setTeamDrawerOpen: (open: boolean) => void;
+
+  // Top-Bar Header Slot & Optional Title Override
+  headerActions: React.ReactNode;
+  setHeaderActions: (actions: React.ReactNode) => void;
+  headerActionsSlot: HTMLDivElement | null;
+  setHeaderActionsSlot: (node: HTMLDivElement | null) => void;
+  headerTitle: string | null;
+  setHeaderTitle: (title: string | null) => void;
+
+  // Legacy no-op compatibility helper for untouched Wave 2 files
+  markStepDone: (stepId: string) => void;
 }
 
-const WorkspaceContext = React.createContext<WorkspaceContextValue | null>(null);
+const WorkspaceContext = React.createContext<WorkspaceContextValue | null>(
+  null,
+);
 
 export function useWorkspace(): WorkspaceContextValue {
   const ctx = React.useContext(WorkspaceContext);
@@ -227,6 +271,62 @@ function isStandaloneRoute(pathname: string | null): boolean {
   return pathname.startsWith('/partner/') || pathname.startsWith('/audit/');
 }
 
+function computeRoleCounts(
+  assets: AssetSummaryDTO[],
+  partners: AffiliatePartnerDTO[],
+  expiringAssets: AssetSummaryDTO[],
+): WorkspaceRoleCounts {
+  let complianceTier0 = 0;
+  let compliancePrimary = 0;
+  let legalEscalations = 0;
+  let marketerRevisions = 0;
+
+  for (const asset of assets) {
+    if (
+      asset.status === 'IN_REVIEW' &&
+      asset.riskTier === 'TIER_0_FAST_TRACK'
+    ) {
+      complianceTier0 += 1;
+    } else if (
+      (asset.status === 'IN_REVIEW' &&
+        asset.riskTier !== 'TIER_0_FAST_TRACK') ||
+      asset.status === 'STALE_RATE_DRIFT' ||
+      asset.status === 'EXPIRING_SOON' ||
+      asset.status === 'EXPIRED'
+    ) {
+      compliancePrimary += 1;
+    }
+
+    if (
+      asset.status === 'ESCALATED_LEGAL' ||
+      (asset.riskTier === 'TIER_2_LEGAL' &&
+        (asset.status === 'STALE_RATE_DRIFT' || asset.status === 'IN_REVIEW'))
+    ) {
+      legalEscalations += 1;
+    }
+
+    if (
+      asset.channel !== 'AFFILIATE_PAGE' &&
+      asset.status === 'CHANGES_REQUESTED'
+    ) {
+      marketerRevisions += 1;
+    }
+  }
+
+  const affiliateDrifted = partners.filter((p) => p.activeDriftCount > 0).length;
+  const affiliateExpiring = expiringAssets.length;
+
+  return {
+    complianceInbox: complianceTier0 + compliancePrimary,
+    complianceTier0,
+    compliancePrimary,
+    legalEscalations,
+    marketerRevisions,
+    affiliateDrifted,
+    affiliateExpiring,
+  };
+}
+
 export function WorkspaceProvider({
   children,
 }: {
@@ -234,7 +334,6 @@ export function WorkspaceProvider({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { toast } = useToast();
 
   const [persona, setPersonaState] = React.useState<WorkspacePersona>(
     'COMPLIANCE_REVIEWER',
@@ -243,23 +342,28 @@ export function WorkspaceProvider({
     React.useState<LlmStatusDTO>(DEFAULT_LLM_STATUS);
   const [llmStatusLoading, setLlmStatusLoading] = React.useState(false);
 
-  const [activeQueueCount, setActiveQueueCount] = React.useState<number | null>(
-    null,
-  );
-  const [openDriftCount, setOpenDriftCount] = React.useState<number | null>(
-    null,
-  );
+  const [counts, setCounts] =
+    React.useState<WorkspaceRoleCounts>(INITIAL_COUNTS);
+  const [reviewers, setReviewers] = React.useState<ReviewerDTO[]>([]);
+  const [workspaceAssets, setWorkspaceAssets] = React.useState<
+    AssetSummaryDTO[]
+  >([]);
 
   const [workspaceRevision, setWorkspaceRevision] = React.useState(0);
   const [resettingDemo, setResettingDemo] = React.useState(false);
 
-  const [completedSteps, setCompletedSteps] = React.useState<Set<string>>(
-    () => new Set(),
-  );
-  const [tourDismissed, setTourDismissedState] = React.useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = React.useState(false);
+  const [aiSettingsOpen, setAiSettingsOpen] = React.useState(false);
+  const [helpGuideOpen, setHelpGuideOpen] = React.useState(false);
+  const [teamDrawerOpen, setTeamDrawerOpen] = React.useState(false);
 
-  // Hydrate persisted persona + tour state client-side (SSR-safe)
+  const [headerActions, setHeaderActions] =
+    React.useState<React.ReactNode>(null);
+  const [headerActionsSlot, setHeaderActionsSlot] =
+    React.useState<HTMLDivElement | null>(null);
+  const [headerTitle, setHeaderTitle] = React.useState<string | null>(null);
+
+  // Hydrate persisted persona client-side (SSR-safe)
   React.useEffect(() => {
     try {
       const savedPersona = window.sessionStorage.getItem(PERSONA_STORAGE_KEY);
@@ -269,47 +373,35 @@ export function WorkspaceProvider({
     } catch {
       // Ignore storage access restrictions
     }
-
-    try {
-      const savedSteps = window.localStorage.getItem(TOUR_STEPS_STORAGE_KEY);
-      if (savedSteps) {
-        const parsed = JSON.parse(savedSteps) as unknown;
-        if (Array.isArray(parsed)) {
-          setCompletedSteps(
-            new Set(parsed.filter((item): item is string => typeof item === 'string')),
-          );
-        }
-      }
-      const savedDismissed = window.localStorage.getItem(
-        TOUR_DISMISSED_STORAGE_KEY,
-      );
-      if (savedDismissed === 'true') {
-        setTourDismissedState(true);
-      }
-    } catch {
-      // Ignore storage access restrictions
-    }
   }, []);
 
+  // Reset imperative header title override across top-level route changes
+  React.useEffect(() => {
+    setHeaderTitle(null);
+  }, [pathname]);
+
   const setPersona = React.useCallback(
-    (next: WorkspacePersona, options?: { silent?: boolean }) => {
+    (next: WorkspacePersona, options?: SetPersonaOptions) => {
       setPersonaState(next);
       try {
         window.sessionStorage.setItem(PERSONA_STORAGE_KEY, next);
       } catch {
-        // Ignore storage restrictions
+        // Ignore storage access restrictions
       }
+
+      const profile = PERSONA_PROFILES[next];
+      if (!options?.stayOnCurrentPage && !isStandaloneRoute(pathname)) {
+        router.push(profile.homeRoute);
+      }
+
       if (!options?.silent) {
-        const profile = PERSONA_PROFILES[next];
-        toast({
-          title: `Switched persona to ${profile.shortLabel}`,
-          description: `Acting as ${profile.actorName} (${profile.title})`,
-          variant: 'info',
-          durationMs: 2600,
+        sonnerToast.info(`Switched to ${profile.actorName}`, {
+          description: profile.fullLabel,
+          duration: 2400,
         });
       }
     },
-    [toast],
+    [pathname, router],
   );
 
   const refreshLlmStatus = React.useCallback(async () => {
@@ -319,10 +411,7 @@ export function WorkspaceProvider({
         method: 'GET',
         cache: 'no-store',
       });
-      if (!res.ok) {
-        // API may not be mounted yet during phased build — gracefully retain default
-        return;
-      }
+      if (!res.ok) return;
       const data = (await res.json()) as Partial<LlmStatusDTO>;
       if (data && typeof data.mode === 'string') {
         setLlmStatus((prev) => ({
@@ -337,39 +426,83 @@ export function WorkspaceProvider({
         }));
       }
     } catch {
-      // Graceful fallback — Deterministic <50ms mode remains active
+      // Retain default local rules status
     } finally {
       setLlmStatusLoading(false);
     }
   }, []);
 
-  const refreshWorkspaceCounts = React.useCallback(async () => {
+  const refreshReviewers = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/analytics', {
+      const res = await fetch('/api/reviewers', {
         method: 'GET',
         cache: 'no-store',
       });
       if (!res.ok) return;
-      const data = (await res.json()) as Partial<AnalyticsDTO>;
-      if (data?.kpis) {
-        if (typeof data.kpis.activeQueueCount === 'number') {
-          setActiveQueueCount(data.kpis.activeQueueCount);
-        }
-        if (typeof data.kpis.openDriftAlertsCount === 'number') {
-          setOpenDriftCount(data.kpis.openDriftAlertsCount);
-        }
+      const data = (await res.json()) as { reviewers?: ReviewerDTO[] };
+      if (Array.isArray(data.reviewers)) {
+        setReviewers(data.reviewers);
       }
     } catch {
-      // Graceful fallback when API is not yet available
+      // Ignore transient load error
     }
   }, []);
 
-  // Load live OAuth status & sidebar counts on internal workspace routes
+  const refreshWorkspaceCounts = React.useCallback(async () => {
+    try {
+      const [assetsRes, affiliatesRes] = await Promise.all([
+        fetch('/api/assets', { method: 'GET', cache: 'no-store' }),
+        fetch('/api/affiliates', { method: 'GET', cache: 'no-store' }),
+      ]);
+
+      let nextAssets: AssetSummaryDTO[] = [];
+      let nextPartners: AffiliatePartnerDTO[] = [];
+      let nextExpiring: AssetSummaryDTO[] = [];
+
+      if (assetsRes.ok) {
+        const assetsJson = (await assetsRes.json()) as {
+          assets?: AssetSummaryDTO[];
+        };
+        if (Array.isArray(assetsJson.assets)) {
+          nextAssets = assetsJson.assets;
+          setWorkspaceAssets(nextAssets);
+        }
+      }
+
+      if (affiliatesRes.ok) {
+        const affJson = (await affiliatesRes.json()) as {
+          partners?: AffiliatePartnerDTO[];
+          expiringAssets?: AssetSummaryDTO[];
+        };
+        if (Array.isArray(affJson.partners)) {
+          nextPartners = affJson.partners;
+        }
+        if (Array.isArray(affJson.expiringAssets)) {
+          nextExpiring = affJson.expiringAssets;
+        }
+      }
+
+      if (assetsRes.ok || affiliatesRes.ok) {
+        setCounts(computeRoleCounts(nextAssets, nextPartners, nextExpiring));
+      }
+    } catch {
+      // Graceful fallback
+    }
+  }, []);
+
+  // Hydrate workspace counts, reviewers, and OAuth status on internal routes
   React.useEffect(() => {
     if (isStandaloneRoute(pathname)) return;
     void refreshLlmStatus();
     void refreshWorkspaceCounts();
-  }, [pathname, workspaceRevision, refreshLlmStatus, refreshWorkspaceCounts]);
+    void refreshReviewers();
+  }, [
+    pathname,
+    workspaceRevision,
+    refreshLlmStatus,
+    refreshWorkspaceCounts,
+    refreshReviewers,
+  ]);
 
   // Surface OAuth callback result query params (?oauth=connected | cancelled | error)
   React.useEffect(() => {
@@ -380,29 +513,19 @@ export function WorkspaceProvider({
     if (!oauthState) return;
 
     if (oauthState === 'connected') {
-      toast({
-        title: 'OpenRouter OAuth connected',
+      sonnerToast.success('OpenRouter connected', {
         description:
-          'Hybrid AI semantic review is active in your encrypted session cookie.',
-        variant: 'success',
+          'Semantic second-pass review is active for this session.',
       });
       void refreshLlmStatus();
     } else if (oauthState === 'cancelled') {
-      toast({
-        title: 'OpenRouter OAuth cancelled',
-        description:
-          oauthReason ||
-          'Deterministic compliance checks remain 100% active (<50ms).',
-        variant: 'info',
+      sonnerToast.info('OpenRouter sign-in cancelled', {
+        description: oauthReason || 'Built-in compliance rules remain active.',
       });
       void refreshLlmStatus();
     } else if (oauthState === 'error') {
-      toast({
-        title: 'OpenRouter OAuth not completed',
-        description:
-          oauthReason ||
-          'Deterministic compliance checks remain 100% active (<50ms).',
-        variant: 'warning',
+      sonnerToast.warning('OpenRouter connection not completed', {
+        description: oauthReason || 'Built-in compliance rules remain active.',
       });
       void refreshLlmStatus();
     }
@@ -410,13 +533,19 @@ export function WorkspaceProvider({
     url.searchParams.delete('oauth');
     url.searchParams.delete('reason');
     window.history.replaceState({}, '', url.pathname + url.search + url.hash);
-  }, [pathname, toast, refreshLlmStatus]);
+  }, [pathname, refreshLlmStatus]);
 
-  // Global '?' shortcut to toggle Keyboard Shortcuts modal inside workspace
+  // Global keyboard shortcuts: ⌘K / Ctrl+K (Command Palette) and ? (Shortcuts & Guide)
   React.useEffect(() => {
     if (isStandaloneRoute(pathname)) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -428,9 +557,10 @@ export function WorkspaceProvider({
       ) {
         return;
       }
+
       if (event.key === '?') {
         event.preventDefault();
-        setShortcutsOpen((prev) => !prev);
+        setHelpGuideOpen((prev) => !prev);
       }
     };
 
@@ -438,69 +568,11 @@ export function WorkspaceProvider({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [pathname]);
 
-  const persistTourSteps = React.useCallback((next: Set<string>) => {
-    try {
-      window.localStorage.setItem(
-        TOUR_STEPS_STORAGE_KEY,
-        JSON.stringify(Array.from(next)),
-      );
-    } catch {
-      // Ignore storage restrictions
-    }
-  }, []);
-
-  const markStepDone = React.useCallback(
-    (stepId: string) => {
-      setCompletedSteps((prev) => {
-        if (prev.has(stepId)) return prev;
-        const next = new Set(prev);
-        next.add(stepId);
-        persistTourSteps(next);
-        return next;
-      });
-    },
-    [persistTourSteps],
-  );
-
-  const toggleStepDone = React.useCallback(
-    (stepId: string) => {
-      setCompletedSteps((prev) => {
-        const next = new Set(prev);
-        if (next.has(stepId)) {
-          next.delete(stepId);
-        } else {
-          next.add(stepId);
-        }
-        persistTourSteps(next);
-        return next;
-      });
-    },
-    [persistTourSteps],
-  );
-
-  const resetTourSteps = React.useCallback(() => {
-    const empty = new Set<string>();
-    setCompletedSteps(empty);
-    persistTourSteps(empty);
-  }, [persistTourSteps]);
-
-  const setTourDismissed = React.useCallback((dismissed: boolean) => {
-    setTourDismissedState(dismissed);
-    try {
-      window.localStorage.setItem(
-        TOUR_DISMISSED_STORAGE_KEY,
-        dismissed ? 'true' : 'false',
-      );
-    } catch {
-      // Ignore storage restrictions
-    }
-  }, []);
-
   const bumpWorkspaceRevision = React.useCallback(() => {
     setWorkspaceRevision((rev) => rev + 1);
   }, []);
 
-  const resetDemoData = React.useCallback(async (): Promise<boolean> => {
+  const resetWorkspace = React.useCallback(async (): Promise<boolean> => {
     setResettingDemo(true);
     try {
       const res = await fetch('/api/demo/reset', {
@@ -509,38 +581,38 @@ export function WorkspaceProvider({
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        toast({
-          title: 'Failed to reset demo data',
+        sonnerToast.error('Could not reset demo workspace', {
           description: body.error || `Server returned HTTP ${res.status}`,
-          variant: 'error',
         });
         return false;
       }
 
-      resetTourSteps();
       setWorkspaceRevision((rev) => rev + 1);
-      await Promise.all([refreshWorkspaceCounts(), refreshLlmStatus()]);
+      await Promise.all([
+        refreshWorkspaceCounts(),
+        refreshReviewers(),
+        refreshLlmStatus(),
+      ]);
       router.refresh();
 
-      toast({
-        title: 'Demo workspace reset',
-        description:
-          'Restored all 14 assets, live rate cards, affiliates, and SHA-256 audit chain.',
-        variant: 'success',
+      sonnerToast.success('Demo workspace reset', {
+        description: 'Restored all campaigns, live rates, partners, and audit history.',
       });
       return true;
     } catch (err) {
-      toast({
-        title: 'Failed to reset demo data',
+      sonnerToast.error('Could not reset demo workspace', {
         description:
           err instanceof Error ? err.message : 'Unable to reach reset endpoint.',
-        variant: 'error',
       });
       return false;
     } finally {
       setResettingDemo(false);
     }
-  }, [resetTourSteps, refreshWorkspaceCounts, refreshLlmStatus, router, toast]);
+  }, [refreshWorkspaceCounts, refreshReviewers, refreshLlmStatus, router]);
+
+  const markStepDone = React.useCallback((_stepId: string) => {
+    // Legacy compatibility no-op
+  }, []);
 
   const personaProfile = PERSONA_PROFILES[persona];
 
@@ -554,21 +626,35 @@ export function WorkspaceProvider({
       llmStatus,
       llmStatusLoading,
       refreshLlmStatus,
-      activeQueueCount,
-      openDriftCount,
+      counts,
+      activeQueueCount: counts.complianceInbox,
+      openDriftCount: counts.affiliateDrifted,
+      reviewers,
+      workspaceAssets,
       refreshWorkspaceCounts,
+      refreshReviewers,
       workspaceRevision,
       bumpWorkspaceRevision,
       resettingDemo,
-      resetDemoData,
-      completedSteps,
+      resetWorkspace,
+      resetDemoData: resetWorkspace,
+      commandPaletteOpen,
+      setCommandPaletteOpen,
+      aiSettingsOpen,
+      setAiSettingsOpen,
+      helpGuideOpen,
+      setHelpGuideOpen,
+      shortcutsOpen: helpGuideOpen,
+      setShortcutsOpen: setHelpGuideOpen,
+      teamDrawerOpen,
+      setTeamDrawerOpen,
+      headerActions,
+      setHeaderActions,
+      headerActionsSlot,
+      setHeaderActionsSlot,
+      headerTitle,
+      setHeaderTitle,
       markStepDone,
-      toggleStepDone,
-      resetTourSteps,
-      tourDismissed,
-      setTourDismissed,
-      shortcutsOpen,
-      setShortcutsOpen,
     }),
     [
       persona,
@@ -577,26 +663,66 @@ export function WorkspaceProvider({
       llmStatus,
       llmStatusLoading,
       refreshLlmStatus,
-      activeQueueCount,
-      openDriftCount,
+      counts,
+      reviewers,
+      workspaceAssets,
       refreshWorkspaceCounts,
+      refreshReviewers,
       workspaceRevision,
       bumpWorkspaceRevision,
       resettingDemo,
-      resetDemoData,
-      completedSteps,
+      resetWorkspace,
+      commandPaletteOpen,
+      aiSettingsOpen,
+      helpGuideOpen,
+      teamDrawerOpen,
+      headerActions,
+      headerActionsSlot,
+      headerTitle,
       markStepDone,
-      toggleStepDone,
-      resetTourSteps,
-      tourDismissed,
-      setTourDismissed,
-      shortcutsOpen,
     ],
   );
 
   return (
     <WorkspaceContext.Provider value={value}>
-      {children}
+      <TooltipProvider delayDuration={150}>
+        {children}
+        <Toaster
+          position="bottom-right"
+          offset={16}
+          richColors={false}
+          closeButton
+        />
+      </TooltipProvider>
     </WorkspaceContext.Provider>
   );
+}
+
+/**
+ * Declaratively portal 1–2 quiet page-specific actions into the 48px AppShell top bar.
+ */
+export function PageHeaderActions({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const ctx = useOptionalWorkspace();
+  if (!ctx?.headerActionsSlot) return null;
+  return createPortal(children, ctx.headerActionsSlot);
+}
+
+/**
+ * Optionally override the 48px AppShell top bar title for dynamic routes (e.g. /assets/[id]).
+ */
+export function PageHeaderTitle({ title }: { title: string | null }) {
+  const ctx = useOptionalWorkspace();
+  const setHeaderTitle = ctx?.setHeaderTitle;
+
+  React.useEffect(() => {
+    if (!setHeaderTitle) return;
+    setHeaderTitle(title);
+    return () => setHeaderTitle(null);
+  }, [setHeaderTitle, title]);
+
+  return null;
 }

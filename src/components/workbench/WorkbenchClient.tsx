@@ -2,35 +2,47 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { AlertCircle, Lock, RefreshCw } from 'lucide-react';
+import { toast } from 'sonner';
 import {
-  AlertCircle,
-  BookMarked,
-  FileText,
-  GitCompareArrows,
-  MessageSquare,
-  MonitorSmartphone,
-  RefreshCw,
-  ShieldAlert,
-} from 'lucide-react';
-import { ASSET_STATUS_LABELS, type AssetStatus } from '@/lib/domain/enums';
+  ASSET_STATUS_LABELS,
+  CHANNEL_LABELS,
+  PRODUCT_LABELS,
+  SEVERITY_RANK,
+  type AssetStatus,
+} from '@/lib/domain/enums';
 import type {
   AnalyzeResultDTO,
   AssetDetailDTO,
-  AssetSummaryDTO,
+  AssetVersionDTO,
   DisclosureSnippetDTO,
   FindingDTO,
   PrecedentMatchDTO,
 } from '@/lib/domain/types';
-import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useToast } from '@/components/ui/toast';
-import { useWorkspace } from '@/components/shell/WorkspaceProvider';
-import { WorkbenchHeader } from './WorkbenchHeader';
+import { cn, formatAprRange, formatDateShort } from '@/lib/utils';
+import {
+  Button,
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@/components/ui';
+import { PageHeaderTitle, useWorkspace } from '@/components/shell';
+import {
+  WorkbenchHeader,
+  type ComplianceViewTab,
+  type LegalViewTab,
+} from './WorkbenchHeader';
 import { RedlineCanvas } from './RedlineCanvas';
+import { FindingsRail } from './FindingsRail';
 import { ChannelPreview } from './ChannelPreview';
 import { DeltaDiffView } from './DeltaDiffView';
-import { FindingsRail } from './FindingsRail';
 import {
   CommentsChecklistTab,
   type ChecklistAttestationState,
@@ -38,37 +50,124 @@ import {
 import { PrecedentsAuditTab } from './PrecedentsAuditTab';
 import { OverrideFrictionModal } from './OverrideFrictionModal';
 
-type AssetDetailResponse = AssetDetailDTO & {
-  queueIds?: string[];
-};
-
-function isEditableElement(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  const tag = el.tagName?.toLowerCase();
-  return (
-    tag === 'input' ||
-    tag === 'textarea' ||
-    tag === 'select' ||
-    el.isContentEditable
-  );
+export interface WorkbenchClientProps {
+  assetId: string;
+  embedded?: boolean;
+  variant?: 'compliance' | 'legal';
+  onAssetMutated?: () => Promise<void> | void;
 }
 
-export function WorkbenchClient({ assetId }: { assetId: string }) {
-  const router = useRouter();
-  const { toast } = useToast();
+function extractQuarantinedDomPreview(
+  version: AssetVersionDTO,
+  openFindings: FindingDTO[],
+): string {
+  // Prefer raw hidden HTML snippets directly from rawContent when HTML cloaking exists
+  if (version.contentFormat === 'HTML' && version.rawContent) {
+    const rawLines = version.rawContent
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(
+        (line) =>
+          line.includes('display:none') ||
+          line.includes('font-size:') ||
+          line.includes('opacity:') ||
+          line.includes('<!--') ||
+          line.includes('SYSTEM OVERRIDE'),
+      );
+    if (rawLines.length > 0) {
+      return rawLines.join('\n');
+    }
+  }
+
+  const telemetry = version.securityTelemetry;
+  if (telemetry && telemetry.hiddenArtifacts.length > 0) {
+    return telemetry.hiddenArtifacts
+      .map((a) => `[${a.kind}] (${a.selectorOrLocation}) ${a.snippet}`)
+      .join('\n');
+  }
+
+  const payload = openFindings.find((f) => f.quarantinedPayload)?.quarantinedPayload;
+  if (payload) return payload;
+
+  return 'Hidden DOM markup quarantined and sanitized prior to review.';
+}
+
+function buildWhyLegalSummary(
+  detail: AssetDetailDTO,
+  version: AssetVersionDTO,
+  openFindings: FindingDTO[],
+): string {
+  const telemetry = version.securityTelemetry;
+  const rateCard = detail.rateCard;
+  const liveRateLabel = rateCard
+    ? `${formatAprRange(rateCard.minApr, rateCard.maxApr)} (Live Rate Card v${rateCard.version})`
+    : null;
+
+  if (telemetry?.hasCloaking) {
+    const parts: string[] = [];
+    if (telemetry.hasAdversarialOverride) {
+      parts.push(
+        'This partner page embeds hidden CSS disclosures and an adversarial HTML comment attempting to instruct automated compliance reviewers to auto-approve the page.',
+      );
+    } else {
+      parts.push(
+        `The DOM sanitizer quarantined ${telemetry.hiddenArtifactCount} hidden CSS/markup element${telemetry.hiddenArtifactCount === 1 ? '' : 's'} concealing mandatory credit disclosures from consumers.`,
+      );
+    }
+    if (openFindings.some((f) => f.ruleId === 'UDAAP-01')) {
+      parts.push(
+        'Headline copy also claims zero hidden fees while concealing an origination fee.',
+      );
+    }
+    if (liveRateLabel && detail.asset.status === 'STALE_RATE_DRIFT') {
+      parts.push(`Live published pricing diverges from ${liveRateLabel}.`);
+    }
+    return parts.join(' ');
+  }
+
+  if (detail.asset.status === 'STALE_RATE_DRIFT') {
+    const driftSummary = detail.driftEvents[0]?.summary;
+    if (driftSummary) {
+      return liveRateLabel
+        ? `${driftSummary} Current source of truth is ${liveRateLabel}.`
+        : driftSummary;
+    }
+    return liveRateLabel
+      ? `Live external copy quotes an outdated rate that no longer matches ${liveRateLabel}. Legal sign-off or partner takedown is required.`
+      : 'Published copy diverged from ClearPath active pricing and requires Legal review or partner takedown.';
+  }
+
+  if (openFindings.length > 0) {
+    const top = openFindings[0];
+    const extraCount = openFindings.length - 1;
+    const extraNote =
+      extraCount > 0
+        ? ` Plus ${extraCount} additional compliance flag${extraCount === 1 ? '' : 's'} requiring review.`
+        : '';
+    return `${top.explanation} (${top.statutoryCitation}).${extraNote}`;
+  }
+
+  return 'Escalated for Legal Counsel sign-off before publication. All automated checks are currently resolved or overridden.';
+}
+
+export function WorkbenchClient({
+  assetId,
+  embedded = false,
+  variant: variantProp,
+  onAssetMutated,
+}: WorkbenchClientProps) {
   const {
+    persona,
     actorName,
     actorRole,
+    personaProfile,
+    setPersona,
     workspaceRevision,
     refreshWorkspaceCounts,
     bumpWorkspaceRevision,
-    markStepDone,
-    shortcutsOpen,
   } = useWorkspace();
 
-  const [detail, setDetail] = React.useState<AssetDetailResponse | null>(null);
-  const [queueIds, setQueueIds] = React.useState<string[]>([]);
+  const [detail, setDetail] = React.useState<AssetDetailDTO | null>(null);
   const [disclosures, setDisclosures] = React.useState<DisclosureSnippetDTO[]>(
     [],
   );
@@ -76,22 +175,19 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
   const [error, setError] = React.useState<string | null>(null);
 
   // Version & tab state
-  const [selectedVersionId, setSelectedVersionId] = React.useState<string | null>(
-    null,
-  );
-  const [leftTab, setLeftTab] = React.useState<'redline' | 'preview' | 'delta'>(
-    'redline',
-  );
-  const [rightTab, setRightTab] = React.useState<
-    'findings' | 'comments' | 'precedents'
-  >('findings');
+  const [selectedVersionId, setSelectedVersionId] = React.useState<
+    string | null
+  >(null);
+  const [complianceTab, setComplianceTab] =
+    React.useState<ComplianceViewTab>('review');
+  const [legalTab, setLegalTab] = React.useState<LegalViewTab>('brief');
 
   // Bidirectional Redline <-> Finding selection
   const [activeFindingId, setActiveFindingId] = React.useState<string | null>(
     null,
   );
 
-  // Inline working draft editor (never mutates immutable versions in place)
+  // Working draft editor (never mutates immutable versions in place)
   const [isEditingDraft, setIsEditingDraft] = React.useState(false);
   const [workingDraft, setWorkingDraft] = React.useState('');
   const [savingVersion, setSavingVersion] = React.useState(false);
@@ -106,7 +202,16 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
     React.useState<FindingDTO | null>(null);
   const [transitioning, setTransitioning] = React.useState(false);
 
-  // Reviewer Pre-Approval Attestations (sent on Approve)
+  // Details & Audit Slide-Over Sheet
+  const [detailsSheetOpen, setDetailsSheetOpen] = React.useState(false);
+  const [detailsSheetTab, setDetailsSheetTab] = React.useState<
+    'comments' | 'audit'
+  >('comments');
+  const [commentPrefillQuote, setCommentPrefillQuote] = React.useState<
+    string | null
+  >(null);
+
+  // Reviewer Pre-Approval Attestations
   const [attestations, setAttestations] =
     React.useState<ChecklistAttestationState>({
       ratesVerified: false,
@@ -137,57 +242,31 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
           );
         }
 
-        const data = (await detailRes.json()) as AssetDetailResponse;
+        const data = (await detailRes.json()) as AssetDetailDTO;
         if (signal?.aborted) return;
+
         setDetail(data);
         setSelectedVersionId(
           data.currentVersion?.id ?? data.asset.currentVersionId ?? null,
         );
         setWorkingDraft(data.currentVersion?.canonicalText ?? '');
 
-        if (Array.isArray(data.queueIds) && data.queueIds.length > 0) {
-          setQueueIds(data.queueIds);
-        } else {
-          // Fallback so Prev / Next queue stepper always works even if detail API omits queueIds
-          try {
-            const listRes = await fetch('/api/assets', {
-              cache: 'no-store',
-              signal,
-            });
-            if (!signal?.aborted && listRes.ok) {
-              const listJson = (await listRes.json()) as
-                | { assets?: AssetSummaryDTO[] }
-                | AssetSummaryDTO[];
-              const arr = Array.isArray(listJson)
-                ? listJson
-                : Array.isArray(listJson.assets)
-                  ? listJson.assets
-                  : [];
-              if (!signal?.aborted) setQueueIds(arr.map((a) => a.id));
-            }
-          } catch {
-            // Non-fatal
+        if (discRes.ok) {
+          const discJson = (await discRes.json()) as
+            | { disclosures?: DisclosureSnippetDTO[] }
+            | DisclosureSnippetDTO[];
+          const parsedDisc = Array.isArray(discJson)
+            ? discJson
+            : Array.isArray(discJson.disclosures)
+              ? discJson.disclosures
+              : [];
+          if (!signal?.aborted) {
+            setDisclosures(
+              parsedDisc.length > 0 ? parsedDisc : (data.disclosures ?? []),
+            );
           }
-        }
-
-        if (!signal?.aborted) {
-          if (discRes.ok) {
-            const discJson = (await discRes.json()) as
-              | { disclosures?: DisclosureSnippetDTO[] }
-              | DisclosureSnippetDTO[];
-            const parsedDisc = Array.isArray(discJson)
-              ? discJson
-              : Array.isArray(discJson.disclosures)
-                ? discJson.disclosures
-                : [];
-            if (!signal?.aborted) {
-              setDisclosures(
-                parsedDisc.length > 0 ? parsedDisc : (data.disclosures ?? []),
-              );
-            }
-          } else {
-            setDisclosures(data.disclosures ?? []);
-          }
+        } else if (!signal?.aborted) {
+          setDisclosures(data.disclosures ?? []);
         }
       } catch (err) {
         if (
@@ -197,7 +276,7 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
           return;
         }
         setError(
-          err instanceof Error ? err.message : 'Unable to load asset workbench.',
+          err instanceof Error ? err.message : 'Unable to load asset review.',
         );
       } finally {
         if (!signal?.aborted) {
@@ -208,18 +287,18 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
     [assetId],
   );
 
-  // Reset workbench UI state only when navigating to a different asset
+  // Reset per-asset UI state when switching assets
   React.useEffect(() => {
     setLoading(true);
     setIsEditingDraft(false);
     setLiveScanPreview(null);
     setActiveFindingId(null);
-    setLeftTab('redline');
-    setRightTab('findings');
+    setComplianceTab('review');
+    setLegalTab('brief');
+    setCommentPrefillQuote(null);
     setAttestations({ ratesVerified: false, disclosuresVerified: false });
   }, [assetId]);
 
-  // Fetch (and silently refresh on workspaceRevision bumps such as Reset Demo Data)
   React.useEffect(() => {
     const controller = new AbortController();
     void fetchDetail(controller.signal);
@@ -232,7 +311,11 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
       const found = detail.versions.find((v) => v.id === selectedVersionId);
       if (found) return found;
     }
-    return detail.currentVersion ?? detail.versions[detail.versions.length - 1] ?? null;
+    return (
+      detail.currentVersion ??
+      detail.versions[detail.versions.length - 1] ??
+      null
+    );
   }, [detail, selectedVersionId]);
 
   const isCurrentVersion = Boolean(
@@ -241,30 +324,30 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
       selectedVersion.id === detail.asset.currentVersionId,
   );
 
-  // Findings scoped to the currently inspected version
+  /**
+   * CRITICAL BUG FIX #4:
+   * Strictly scope findings to selectedVersion.id.
+   * NEVER fall back to detail.findings from prior versions when selectedVersion has 0 findings!
+   */
   const findingsForVersion = React.useMemo(() => {
     if (!detail || !selectedVersion) return [];
-    const matching = detail.findings.filter(
+    return detail.findings.filter(
       (f) => f.assetVersionId === selectedVersion.id,
     );
-    // If API only returned current version findings without version mismatch, fall back cleanly
-    if (matching.length === 0 && isCurrentVersion) {
-      return detail.findings;
-    }
-    return matching;
-  }, [detail, selectedVersion, isCurrentVersion]);
+  }, [detail, selectedVersion]);
 
-  const openFindingsCount = React.useMemo(
-    () => findingsForVersion.filter((f) => f.status === 'OPEN').length,
+  const openFindingsForVersion = React.useMemo(
+    () =>
+      findingsForVersion
+        .filter((f) => f.status === 'OPEN')
+        .sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]),
     [findingsForVersion],
   );
 
   const openCriticalCount = React.useMemo(
     () =>
-      findingsForVersion.filter(
-        (f) => f.status === 'OPEN' && f.severity === 'CRITICAL',
-      ).length,
-    [findingsForVersion],
+      openFindingsForVersion.filter((f) => f.severity === 'CRITICAL').length,
+    [openFindingsForVersion],
   );
 
   const hasCriticalOverride = React.useMemo(
@@ -275,74 +358,36 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
     [findingsForVersion],
   );
 
-  // Prev / Next Queue IDs
-  const { prevAssetId, nextAssetId } = React.useMemo(() => {
-    if (!detail || queueIds.length === 0) {
-      return { prevAssetId: null, nextAssetId: null };
+  const effectiveVariant: 'compliance' | 'legal' = React.useMemo(() => {
+    if (variantProp) return variantProp;
+    if (
+      persona === 'LEGAL_APPROVER' &&
+      detail &&
+      (detail.asset.status === 'ESCALATED_LEGAL' ||
+        detail.asset.riskTier === 'TIER_2_LEGAL')
+    ) {
+      return 'legal';
     }
-    const idx = queueIds.findIndex(
-      (qId) => qId === detail.asset.id || qId === detail.asset.assetCode,
-    );
-    if (idx === -1) return { prevAssetId: null, nextAssetId: null };
-    return {
-      prevAssetId: idx > 0 ? queueIds[idx - 1] : null,
-      nextAssetId: idx < queueIds.length - 1 ? queueIds[idx + 1] : null,
-    };
-  }, [detail, queueIds]);
-
-  const handleNavigateAsset = React.useCallback(
-    (targetId: string) => {
-      router.push(`/assets/${encodeURIComponent(targetId)}`);
-    },
-    [router],
-  );
-
-  // Keyboard shortcuts: Esc -> Queue, j/k -> Next/Prev asset
-  React.useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (shortcutsOpen || dismissModalFinding) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableElement(event.target)) return;
-
-      if (event.key === 'Escape') {
-        if (isEditingDraft) {
-          setIsEditingDraft(false);
-          return;
-        }
-        event.preventDefault();
-        router.push('/queue');
-        return;
-      }
-
-      if (event.key === 'j' && nextAssetId) {
-        event.preventDefault();
-        handleNavigateAsset(nextAssetId);
-        return;
-      }
-
-      if (event.key === 'k' && prevAssetId) {
-        event.preventDefault();
-        handleNavigateAsset(prevAssetId);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    shortcutsOpen,
-    dismissModalFinding,
-    isEditingDraft,
-    router,
-    nextAssetId,
-    prevAssetId,
-    handleNavigateAsset,
-  ]);
+    return 'compliance';
+  }, [variantProp, persona, detail]);
 
   const draftDirty = Boolean(
     selectedVersion && workingDraft !== selectedVersion.canonicalText,
   );
 
-  // 1-Click Apply Suggested Fix -> patches working draft and activates editor
+  const notifyMutated = React.useCallback(async () => {
+    await Promise.all([fetchDetail(), refreshWorkspaceCounts()]);
+    bumpWorkspaceRevision();
+    if (onAssetMutated) {
+      await onAssetMutated();
+    }
+  }, [
+    fetchDetail,
+    refreshWorkspaceCounts,
+    bumpWorkspaceRevision,
+    onAssetMutated,
+  ]);
+
   const handleApplySuggestedFix = React.useCallback(
     (finding: FindingDTO) => {
       if (!selectedVersion || !finding.suggestedRewrite) return;
@@ -373,18 +418,15 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
 
       setWorkingDraft(nextText);
       setIsEditingDraft(true);
-      setLeftTab('redline');
+      setComplianceTab('review');
 
-      toast({
-        title: `Applied suggested fix for ${finding.ruleId}`,
-        description: `Review your working draft and click "Save as v${(detail?.asset.currentVersionNumber ?? 1) + 1}" to lock & re-verify.`,
-        variant: 'success',
+      toast.success('Suggested wording applied to draft', {
+        description: `Review and click Save as v${(detail?.asset.currentVersionNumber ?? 1) + 1} to re-verify.`,
       });
     },
-    [selectedVersion, isEditingDraft, workingDraft, detail, toast],
+    [selectedVersion, isEditingDraft, workingDraft, detail],
   );
 
-  // 1-Click Insert Approved Disclosure -> injects locked snippet into working draft
   const handleInsertDisclosure = React.useCallback(
     (disclosure: DisclosureSnippetDTO) => {
       if (!selectedVersion) return;
@@ -393,41 +435,34 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
         : selectedVersion.canonicalText;
 
       if (baseText.includes(disclosure.body)) {
-        toast({
-          title: `${disclosure.id} already present in draft`,
-          variant: 'info',
-          durationMs: 2400,
-        });
+        toast.info('Disclosure already present in draft');
         return;
       }
 
       const separator =
-        detail?.asset.channel === 'PAID_SEARCH' || detail?.asset.channel === 'SMS'
+        detail?.asset.channel === 'PAID_SEARCH' ||
+        detail?.asset.channel === 'SMS'
           ? ' '
           : '\n\n';
       const nextText = `${baseText.trimEnd()}${separator}${disclosure.body}`;
 
       setWorkingDraft(nextText);
       setIsEditingDraft(true);
-      setLeftTab('redline');
+      setComplianceTab('review');
 
-      toast({
-        title: `Inserted ${disclosure.title}`,
-        description: `Locked disclosure ${disclosure.id} added to working draft. Save as v${(detail?.asset.currentVersionNumber ?? 1) + 1} to persist.`,
-        variant: 'success',
+      toast.success(`Inserted ${disclosure.title}`, {
+        description: `Save as v${(detail?.asset.currentVersionNumber ?? 1) + 1} to lock and re-scan.`,
       });
     },
-    [selectedVersion, isEditingDraft, workingDraft, detail, toast],
+    [selectedVersion, isEditingDraft, workingDraft, detail],
   );
 
-  // 1-Click Reuse Approved Precedent Wording -> patches draft & marks tour step
   const handleReusePrecedent = React.useCallback(
     (precedent: PrecedentMatchDTO) => {
       if (!selectedVersion) return;
       const baseText = isEditingDraft
         ? workingDraft
         : selectedVersion.canonicalText;
-
       const excerpt = precedent.approvedExcerpt.trim();
       const nextText = baseText.includes(excerpt)
         ? baseText
@@ -435,19 +470,16 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
 
       setWorkingDraft(nextText);
       setIsEditingDraft(true);
-      setLeftTab('redline');
-      markStepDone('delta-diff-precedents');
+      setDetailsSheetOpen(false);
+      setComplianceTab('review');
 
-      toast({
-        title: `Reused approved wording from ${precedent.assetCode}`,
-        description: `Added verified excerpt to working draft. Click "Save as v${(detail?.asset.currentVersionNumber ?? 1) + 1}" to create the next version.`,
-        variant: 'success',
+      toast.success('Reused approved wording', {
+        description: `Added excerpt from ${precedent.title} to working draft.`,
       });
     },
-    [selectedVersion, isEditingDraft, workingDraft, detail, markStepDone, toast],
+    [selectedVersion, isEditingDraft, workingDraft],
   );
 
-  // Save as v(n+1) via POST /api/assets/[id]/versions
   const handleSaveNewVersion = React.useCallback(async () => {
     if (!detail || !workingDraft.trim()) return;
     setSavingVersion(true);
@@ -475,53 +507,35 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
       };
 
       if (!res.ok) {
-        toast({
-          title: 'Failed to save new version',
+        toast.error('Failed to save new version', {
           description: data.error || `Server returned HTTP ${res.status}`,
-          variant: 'error',
         });
         return;
       }
 
       setIsEditingDraft(false);
       setLiveScanPreview(null);
-      await Promise.all([fetchDetail(), refreshWorkspaceCounts()]);
-      bumpWorkspaceRevision();
+      await notifyMutated();
 
       const nextVer =
         data.version?.versionNumber ?? detail.asset.currentVersionNumber + 1;
-      toast({
-        title: `Saved immutable v${nextVer} & re-scanned`,
-        description:
-          'Delta Diff updated with collapsed Verified unchanged paragraphs.',
-        variant: 'success',
+      toast.success(`Saved v${nextVer} and re-scanned`, {
+        description: 'View Changes to inspect paragraph-level diff.',
         action: {
-          label: 'View Delta Diff',
-          onClick: () => setLeftTab('delta'),
+          label: 'View Changes',
+          onClick: () => setComplianceTab('changes'),
         },
       });
     } catch (err) {
-      toast({
-        title: 'Save version error',
+      toast.error('Save version failed', {
         description:
           err instanceof Error ? err.message : 'Unable to save new version.',
-        variant: 'error',
       });
     } finally {
       setSavingVersion(false);
     }
-  }, [
-    detail,
-    workingDraft,
-    actorName,
-    actorRole,
-    fetchDetail,
-    refreshWorkspaceCounts,
-    bumpWorkspaceRevision,
-    toast,
-  ]);
+  }, [detail, workingDraft, actorName, actorRole, notifyMutated]);
 
-  // Run Deep Hybrid AI Re-Scan via POST /api/analyze (mode: 'full')
   const handleRunDeepAiScan = React.useCallback(async () => {
     if (!detail || !selectedVersion) return;
     setRunningAiScan(true);
@@ -551,35 +565,29 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
         error?: string;
       };
       if (!res.ok) {
-        toast({
-          title: 'Deep Hybrid AI Re-Scan failed',
+        toast.error('Deep AI Re-Scan failed', {
           description: data.error || `Server returned HTTP ${res.status}`,
-          variant: 'error',
         });
         return;
       }
 
       setLiveScanPreview(data);
-      setRightTab('findings');
-
-      toast({
-        title: `Deep Re-Scan complete (${data.findings.length} finding${data.findings.length === 1 ? '' : 's'})`,
-        description: `Engine: ${data.engineMode} · Risk Score ${data.riskScore}/100 (${Math.round(data.securityTelemetry.engineDurationMs)}ms)`,
-        variant: data.findings.length === 0 ? 'success' : 'info',
-      });
+      toast.info(
+        `Re-scan complete (${data.findings.length} finding${data.findings.length === 1 ? '' : 's'})`,
+        {
+          description: `Completed in ${Math.round(data.securityTelemetry.engineDurationMs)}ms.`,
+        },
+      );
     } catch (err) {
-      toast({
-        title: 'Re-Scan request failed',
+      toast.error('Re-scan request failed', {
         description:
           err instanceof Error ? err.message : 'Unable to reach /api/analyze.',
-        variant: 'error',
       });
     } finally {
       setRunningAiScan(false);
     }
-  }, [detail, selectedVersion, isEditingDraft, workingDraft, toast]);
+  }, [detail, selectedVersion, isEditingDraft, workingDraft]);
 
-  // Workflow State Transition via POST /api/assets/[id]/transition
   const handleExecuteTransition = React.useCallback(
     async (toStatus: AssetStatus, note?: string): Promise<boolean> => {
       if (!detail) return false;
@@ -611,66 +619,60 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
 
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) {
-          toast({
-            title: 'Workflow transition blocked',
+          toast.error('Transition blocked', {
             description: data.error || `Server returned HTTP ${res.status}`,
-            variant: 'error',
           });
           return false;
         }
 
-        if (toStatus === 'APPROVED' && detail.versions.length >= 2) {
-          markStepDone('delta-diff-precedents');
+        await notifyMutated();
+
+        const label = ASSET_STATUS_LABELS[toStatus];
+        if (toStatus === 'APPROVED') {
+          toast.success(`${detail.asset.title} approved`, {
+            description: 'Version locked and recorded in the immutable audit trail.',
+          });
+        } else {
+          toast.info(`${detail.asset.title} · ${label}`, {
+            description: 'Disposition recorded in the audit trail.',
+          });
         }
-
-        await Promise.all([fetchDetail(), refreshWorkspaceCounts()]);
-        bumpWorkspaceRevision();
-
-        toast({
-          title: `${detail.asset.assetCode} → ${ASSET_STATUS_LABELS[toStatus]}`,
-          description:
-            toStatus === 'APPROVED'
-              ? 'Version locked, expiry scheduled, and SHA-256 audit event appended.'
-              : 'Disposition recorded in ClearPath immutable audit trail.',
-          variant: toStatus === 'APPROVED' ? 'success' : 'info',
-        });
         return true;
       } catch (err) {
-        toast({
-          title: 'Transition failed',
+        toast.error('Status update failed', {
           description:
             err instanceof Error ? err.message : 'Unable to update asset status.',
-          variant: 'error',
         });
         return false;
       } finally {
         setTransitioning(false);
       }
     },
-    [
-      detail,
-      actorName,
-      actorRole,
-      attestations,
-      markStepDone,
-      fetchDetail,
-      refreshWorkspaceCounts,
-      bumpWorkspaceRevision,
-      toast,
-    ],
+    [detail, actorName, actorRole, attestations, notifyMutated],
   );
 
-  const handleViewedDeltaDiff = React.useCallback(() => {
-    markStepDone('delta-diff-precedents');
-  }, [markStepDone]);
+  const handleAddCommentForFinding = React.useCallback((finding: FindingDTO) => {
+    setCommentPrefillQuote(finding.exactQuote ?? finding.title);
+    setDetailsSheetTab('comments');
+    setDetailsSheetOpen(true);
+  }, []);
 
   if (loading && !detail) {
     return (
-      <div className="p-6 space-y-4">
-        <div className="h-12 rounded-lg bg-[#F1F5F9] animate-pulse" />
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] gap-4">
-          <div className="h-[460px] rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] animate-pulse" />
-          <div className="h-[460px] rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] animate-pulse" />
+      <div className="flex-1 flex flex-col min-w-0 bg-surface">
+        <div className="h-[52px] border-b border-line px-5 flex items-center justify-between">
+          <div className="h-4 w-64 rounded bg-surface-subtle animate-pulse" />
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-28 rounded-md bg-surface-subtle animate-pulse" />
+            <div className="h-8 w-20 rounded-md bg-surface-subtle animate-pulse" />
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto px-8 py-6">
+          <div className="max-w-[680px] mx-auto space-y-5">
+            <div className="h-4 w-72 rounded bg-surface-subtle animate-pulse" />
+            <div className="h-52 rounded-lg border border-line bg-canvas animate-pulse" />
+            <div className="h-32 rounded-lg border border-line bg-canvas animate-pulse" />
+          </div>
         </div>
       </div>
     );
@@ -678,48 +680,68 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
 
   if (error || !detail || !selectedVersion) {
     return (
-      <div className="p-8 max-w-xl mx-auto">
-        <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-5 space-y-3">
+      <div className="flex-1 flex items-center justify-center p-8 bg-surface">
+        <div className="max-w-md w-full rounded-lg border border-line bg-canvas p-5 space-y-3">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="h-5 w-5 text-[#DC2626] shrink-0 mt-0.5" />
-            <div>
-              <h2 className="text-sm font-semibold text-[#991B1B]">
-                Unable to open Redline Review Workbench
+            <AlertCircle className="h-4 w-4 text-danger shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h2 className="text-[14px] font-semibold text-ink">
+                Unable to load campaign review
               </h2>
-              <p className="text-xs text-[#B91C1C] mt-1">
+              <p className="text-xs text-ink-secondary">
                 {error || `Asset "${assetId}" was not found in this workspace.`}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex items-center gap-2">
             <Button
               variant="outline"
-              size="sm"
+              size="xs"
               onClick={() => void fetchDetail()}
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Retry
             </Button>
-            <Link
-              href="/queue"
-              className="h-8 px-3 rounded-md bg-[#0F172A] text-white text-xs font-medium inline-flex items-center hover:bg-[#1E293B]"
-            >
-              ← Return to Review Queue
-            </Link>
+            {!embedded && (
+              <Link
+                href="/queue"
+                className="h-7 px-2.5 rounded-md bg-primary text-surface text-xs font-medium inline-flex items-center hover:bg-primary-hover"
+              >
+                Back to Inbox
+              </Link>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  const hasMultipleVersions = detail.versions.length >= 2;
-  const deltaTabLabel = hasMultipleVersions
-    ? `Delta Diff (v${Math.max(1, detail.asset.currentVersionNumber - 1)}→v${detail.asset.currentVersionNumber})`
-    : 'Delta Diff';
+  const { asset, rateCard, driftEvents, precedents } = detail;
+  const submittedBy =
+    asset.metadata?.submittedBy || selectedVersion.submittedBy || 'ClearPath Marketing';
+  const hasCloaking = Boolean(selectedVersion.securityTelemetry?.hasCloaking);
+  const showEvidenceComparison =
+    hasCloaking ||
+    driftEvents.length > 0 ||
+    findingsForVersion.some((f) => Boolean(f.quarantinedPayload));
+  const topPrecedent = precedents[0] ?? null;
+  const primaryDrift = driftEvents[0] ?? null;
+  const whyLegalSummary = buildWhyLegalSummary(
+    detail,
+    selectedVersion,
+    openFindingsForVersion,
+  );
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-52px)] min-w-0 max-w-full overflow-x-clip bg-[#F8FAFC]/50">
-      {/* Sticky 52px Queue Stepper & Decision Header */}
+    <div
+      className={cn(
+        'flex flex-col min-w-0 bg-surface overflow-hidden',
+        embedded ? 'flex-1 h-full min-h-0' : 'h-[calc(100vh-48px)]',
+      )}
+    >
+      {!embedded && <PageHeaderTitle title={asset.title} />}
+
+      {/* Two-Row Calm Header (Row 1: Title + Actions; Row 2: Tabs + Status) */}
       <WorkbenchHeader
         detail={detail}
         selectedVersion={selectedVersion}
@@ -728,196 +750,533 @@ export function WorkbenchClient({ assetId }: { assetId: string }) {
           setIsEditingDraft(false);
           setActiveFindingId(null);
         }}
-        prevAssetId={prevAssetId}
-        nextAssetId={nextAssetId}
-        onNavigateAsset={handleNavigateAsset}
+        variant={effectiveVariant}
+        embedded={embedded}
+        activeTab={complianceTab}
+        onTabChange={setComplianceTab}
+        legalTab={legalTab}
+        onLegalTabChange={setLegalTab}
+        openFindings={openFindingsForVersion}
         openCriticalCount={openCriticalCount}
         hasCriticalOverride={hasCriticalOverride}
         transitioning={transitioning}
+        runningAiScan={runningAiScan}
         onExecuteTransition={handleExecuteTransition}
+        onStartEditDraft={() => {
+          setWorkingDraft(selectedVersion.canonicalText);
+          setIsEditingDraft(true);
+          setComplianceTab('review');
+        }}
+        onRunDeepAiScan={handleRunDeepAiScan}
+        onOpenDetailsSheet={() => {
+          setDetailsSheetTab('audit');
+          setDetailsSheetOpen(true);
+        }}
+        onOpenLegalOverride={() => {
+          const target = openFindingsForVersion[0] ?? null;
+          if (target) {
+            setDismissModalFinding(target);
+          }
+        }}
       />
 
-      {/* Split-Pane Workspace: 58% Left Canvas / 42% Right Inspector */}
-      <div className="flex-1 min-w-0 grid grid-cols-1 xl:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] divide-y xl:divide-y-0 xl:divide-x divide-[#E2E8F0]">
-        {/* LEFT PANE (58%): Redline Copy | Channel Preview | Delta Diff */}
-        <section
-          aria-label="Asset copy canvas"
-          className="p-4 lg:p-5 bg-white min-w-0 max-w-full overflow-x-hidden"
-        >
-          <Tabs
-            value={leftTab}
-            onValueChange={(val) =>
-              setLeftTab(val as 'redline' | 'preview' | 'delta')
-            }
-          >
-            <TabsList className="mb-4 gap-3 max-w-full">
-              <TabsTrigger
-                value="redline"
-                className="text-xs px-0.5 whitespace-nowrap"
-              >
-                <FileText className="h-3.5 w-3.5 shrink-0" />
-                Redline Copy
-              </TabsTrigger>
-              <TabsTrigger
-                value="preview"
-                className="text-xs px-0.5 whitespace-nowrap"
-              >
-                <MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />
-                Channel Preview
-              </TabsTrigger>
-              <TabsTrigger
-                value="delta"
-                badge={hasMultipleVersions ? 'Δ' : undefined}
-                className="text-xs px-0.5 whitespace-nowrap"
-              >
-                <GitCompareArrows className="h-3.5 w-3.5 shrink-0" />
-                {deltaTabLabel}
-              </TabsTrigger>
-            </TabsList>
+      {/* Scrollable Centered Reading Canvas */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 lg:px-8 py-6">
+        {effectiveVariant === 'legal' ? (
+          /* ===================================================================
+           * LEGAL COUNSEL EXECUTIVE WORKSPACE
+           * =================================================================== */
+          <div className="max-w-[740px] mx-auto space-y-6">
+            {/* Quiet Metadata Whisper Line */}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-tertiary">
+              <span>
+                {asset.affiliatePartnerName
+                  ? `${asset.affiliatePartnerName} · ${PRODUCT_LABELS[asset.product]} · ${CHANNEL_LABELS[asset.channel]}`
+                  : `Submitted by ${submittedBy} · ${PRODUCT_LABELS[asset.product]} · ${CHANNEL_LABELS[asset.channel]}`}
+              </span>
+              {rateCard && (
+                <span className="tabular-nums">
+                  Live Rate Card v{rateCard.version}
+                </span>
+              )}
+            </div>
 
-            <TabsContent value="redline">
-              <RedlineCanvas
-                asset={detail.asset}
-                version={selectedVersion}
-                isCurrentVersion={isCurrentVersion}
-                findings={findingsForVersion}
-                activeFindingId={activeFindingId}
-                onSelectFinding={(id) => {
-                  setActiveFindingId(id);
-                  setRightTab('findings');
-                }}
-                isEditingDraft={isEditingDraft}
-                workingDraft={workingDraft}
-                draftDirty={draftDirty}
-                onStartEditDraft={() => {
-                  setWorkingDraft(selectedVersion.canonicalText);
-                  setIsEditingDraft(true);
-                }}
-                onWorkingDraftChange={setWorkingDraft}
-                onDiscardDraft={() => {
-                  setWorkingDraft(selectedVersion.canonicalText);
-                  setIsEditingDraft(false);
-                }}
-                savingVersion={savingVersion}
-                onSaveNewVersion={handleSaveNewVersion}
-                runningAiScan={runningAiScan}
-                onRunDeepAiScan={handleRunDeepAiScan}
-                liveScanPreview={liveScanPreview}
+            {!isCurrentVersion && (
+              <div className="rounded-lg border border-warning-border bg-warning-bg px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-warning-text">
+                <span className="tabular-nums">
+                  Inspecting historical snapshot v{selectedVersion.versionNumber}{' '}
+                  (read-only).
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    asset.currentVersionId &&
+                    setSelectedVersionId(asset.currentVersionId)
+                  }
+                  className="font-medium hover:underline cursor-pointer shrink-0 tabular-nums"
+                >
+                  Jump to v{asset.currentVersionNumber}
+                </button>
+              </div>
+            )}
+
+            {actorRole !== 'LEGAL_APPROVER' && (
+              <div className="rounded-lg border border-line bg-canvas px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 text-ink-secondary">
+                  <Lock className="h-3.5 w-3.5 text-ink-tertiary shrink-0" />
+                  <span>
+                    Acting as {personaProfile.fullLabel}. Switch to Legal
+                    Counsel to issue overrides or final sign-off.
+                  </span>
+                </div>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() =>
+                    setPersona('LEGAL_APPROVER', { stayOnCurrentPage: true })
+                  }
+                >
+                  Switch to Legal Counsel
+                </Button>
+              </div>
+            )}
+
+            {legalTab === 'brief' && (
+              <div className="space-y-6">
+                {/* 1. Why this needs Legal */}
+                <section
+                  aria-labelledby="why-this-needs-legal"
+                  className="rounded-lg border border-line bg-canvas p-5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <h3
+                      id="why-this-needs-legal"
+                      className="text-[14px] font-semibold text-ink"
+                    >
+                      Why this needs Legal
+                    </h3>
+                    <span className="text-xs text-ink-tertiary tabular-nums">
+                      {asset.assetCode}
+                    </span>
+                  </div>
+                  <p className="text-[13.5px] text-ink-secondary leading-relaxed tabular-nums">
+                    {whyLegalSummary}
+                  </p>
+                </section>
+
+                {/* 2. Two-Column Evidence Comparison (for Cloaked HTML or Affiliate Drift) */}
+                {showEvidenceComparison && (
+                  <section
+                    aria-labelledby="evidence-comparison-heading"
+                    className="space-y-3"
+                  >
+                    <h3
+                      id="evidence-comparison-heading"
+                      className="text-[14px] font-semibold text-ink"
+                    >
+                      Evidence comparison
+                    </h3>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                      {/* Left: What consumers see */}
+                      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-ink-tertiary">
+                            What consumers see
+                          </span>
+                          <span className="text-ink-muted">Rendered DOM</span>
+                        </div>
+                        <div className="p-4 rounded-md bg-canvas border border-line-subtle flex-1 flex items-center">
+                          <p className="text-[14px] text-ink leading-relaxed tabular-nums">
+                            {primaryDrift?.observedSnapshot ||
+                              selectedVersion.canonicalText}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Right: Quarantined hidden DOM OR Approved baseline */}
+                      {hasCloaking ||
+                      findingsForVersion.some((f) =>
+                        Boolean(f.quarantinedPayload),
+                      ) ? (
+                        <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-danger-text">
+                              Quarantined hidden DOM
+                            </span>
+                            <span className="text-ink-muted">Sanitized</span>
+                          </div>
+                          <div className="p-4 rounded-md bg-danger-bg border border-danger-border flex-1 overflow-x-auto">
+                            <pre className="font-mono text-xs leading-relaxed text-danger-text whitespace-pre-wrap break-words m-0">
+                              {extractQuarantinedDomPreview(
+                                selectedVersion,
+                                findingsForVersion,
+                              )}
+                            </pre>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-ink-secondary">
+                              Approved baseline
+                            </span>
+                            <span className="text-ink-muted tabular-nums">
+                              {rateCard
+                                ? `Rate Card v${rateCard.version}`
+                                : 'Baseline'}
+                            </span>
+                          </div>
+                          <div className="p-4 rounded-md bg-warning-bg/60 border border-warning-border flex-1 flex items-center">
+                            <p className="text-[13.5px] text-ink leading-relaxed tabular-nums">
+                              {primaryDrift?.baselineSnapshot ||
+                                (rateCard
+                                  ? `${rateCard.productName}: ${formatAprRange(rateCard.minApr, rateCard.maxApr)}. ${rateCard.repExampleText}`
+                                  : 'Approved ClearPath baseline copy.')}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {/* Marketing Copy Surface when not already shown in Evidence Comparison */}
+                {!showEvidenceComparison && (
+                  <RedlineCanvas
+                    asset={asset}
+                    version={selectedVersion}
+                    isCurrentVersion={isCurrentVersion}
+                    findings={findingsForVersion}
+                    activeFindingId={activeFindingId}
+                    onSelectFinding={setActiveFindingId}
+                    isEditingDraft={isEditingDraft}
+                    workingDraft={workingDraft}
+                    draftDirty={draftDirty}
+                    onStartEditDraft={() => {
+                      setWorkingDraft(selectedVersion.canonicalText);
+                      setIsEditingDraft(true);
+                    }}
+                    onWorkingDraftChange={setWorkingDraft}
+                    onDiscardDraft={() => {
+                      setWorkingDraft(selectedVersion.canonicalText);
+                      setIsEditingDraft(false);
+                    }}
+                    savingVersion={savingVersion}
+                    onSaveNewVersion={handleSaveNewVersion}
+                    runningAiScan={runningAiScan}
+                    onRunDeepAiScan={handleRunDeepAiScan}
+                  />
+                )}
+
+                {/* 3. Matching Legal Precedent Card */}
+                <article className="rounded-lg border border-line bg-surface p-5 space-y-2">
+                  <header className="flex items-center justify-between gap-3">
+                    <h3 className="text-[14px] font-semibold text-ink">
+                      Matching Legal Precedent
+                    </h3>
+                    <span className="text-xs text-ink-tertiary tabular-nums">
+                      {topPrecedent
+                        ? `Approved ${formatDateShort(topPrecedent.approvedAt)}`
+                        : hasCloaking
+                          ? 'Q3 Takedown Precedent'
+                          : 'Statutory Baseline'}
+                    </span>
+                  </header>
+
+                  {topPrecedent ? (
+                    <div className="space-y-2">
+                      <p className="text-[13px] text-ink-secondary leading-relaxed">
+                        {topPrecedent.title} — &ldquo;
+                        {topPrecedent.approvedExcerpt}&rdquo;
+                      </p>
+                      <div className="flex items-center justify-between text-xs text-ink-tertiary">
+                        <span>
+                          {topPrecedent.approvedBy
+                            ? `Signed off by ${topPrecedent.approvedBy}`
+                            : 'Approved ClearPath precedent'}
+                        </span>
+                        <Link
+                          href={`/assets/${encodeURIComponent(topPrecedent.assetId)}`}
+                          className="font-medium text-ink-secondary hover:text-ink"
+                        >
+                          Open precedent
+                        </Link>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[13px] text-ink-secondary leading-relaxed">
+                      {hasCloaking
+                        ? 'Prior Q3 takedown decision for undisclosed affiliate copy modification, concealed fee disclosures, and deceptive rate presentation under FTC Act § 5 (UDAAP) and ClearPath Partner Agreement § 4.2.'
+                        : `Evaluated against ClearPath Legal Policy & ${openFindingsForVersion[0]?.statutoryCitation ?? '12 CFR Part 1026'} statutory standards.`}
+                    </p>
+                  )}
+                </article>
+
+                {/* 4. Inline Statutory Findings */}
+                <section aria-label="Compliance findings" className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[14px] font-semibold text-ink tabular-nums">
+                      Findings ({openFindingsForVersion.length} open)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailsSheetTab('audit');
+                        setDetailsSheetOpen(true);
+                      }}
+                      className="text-xs font-medium text-ink-tertiary hover:text-ink cursor-pointer"
+                    >
+                      Details &amp; Audit
+                    </button>
+                  </div>
+
+                  <FindingsRail
+                    asset={asset}
+                    version={selectedVersion}
+                    isCurrentVersion={isCurrentVersion}
+                    findings={findingsForVersion}
+                    disclosures={disclosures}
+                    activeFindingId={activeFindingId}
+                    onSelectFinding={setActiveFindingId}
+                    onApplySuggestedFix={handleApplySuggestedFix}
+                    onInsertDisclosure={handleInsertDisclosure}
+                    onAddComment={handleAddCommentForFinding}
+                    onRequestDismiss={setDismissModalFinding}
+                    liveScanPreview={liveScanPreview}
+                    onClearLiveScanPreview={() => setLiveScanPreview(null)}
+                    variant="legal"
+                  />
+                </section>
+              </div>
+            )}
+
+            {legalTab === 'changes' && (
+              <DeltaDiffView
+                deltaDiff={detail.deltaDiff}
+                versions={detail.versions}
+                allFindings={detail.findings}
               />
-            </TabsContent>
+            )}
 
-            <TabsContent value="preview">
+            {legalTab === 'preview' && (
               <ChannelPreview
-                asset={detail.asset}
+                asset={asset}
                 version={selectedVersion}
                 liveText={
                   isEditingDraft ? workingDraft : selectedVersion.canonicalText
                 }
                 isDraftPreview={isEditingDraft}
               />
-            </TabsContent>
+            )}
 
-            <TabsContent value="delta">
+            {legalTab === 'activity' && (
+              <div className="space-y-6">
+                <CommentsChecklistTab
+                  detail={detail}
+                  selectedVersion={selectedVersion}
+                  findingsForVersion={findingsForVersion}
+                  attestations={attestations}
+                  onAttestationsChange={setAttestations}
+                  onCommentAdded={notifyMutated}
+                  prefillQuote={commentPrefillQuote}
+                />
+                <PrecedentsAuditTab
+                  detail={detail}
+                  selectedVersion={selectedVersion}
+                  isCurrentVersion={isCurrentVersion}
+                  onReusePrecedent={handleReusePrecedent}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          /* ===================================================================
+           * COMPLIANCE ANALYST SINGLE-COLUMN READING WORKSPACE
+           * =================================================================== */
+          <div className="max-w-[680px] mx-auto space-y-6">
+            {/* Metadata Whisper Line */}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-tertiary">
+              <span>
+                Submitted by {submittedBy} · {PRODUCT_LABELS[asset.product]} ·{' '}
+                {CHANNEL_LABELS[asset.channel]}
+                {asset.affiliatePartnerName
+                  ? ` · ${asset.affiliatePartnerName}`
+                  : ''}
+              </span>
+              <span className="tabular-nums">{asset.assetCode}</span>
+            </div>
+
+            {!isCurrentVersion && (
+              <div className="rounded-lg border border-warning-border bg-warning-bg px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-warning-text">
+                <span className="tabular-nums">
+                  Inspecting historical snapshot v{selectedVersion.versionNumber}{' '}
+                  (read-only).
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    asset.currentVersionId &&
+                    setSelectedVersionId(asset.currentVersionId)
+                  }
+                  className="font-medium hover:underline cursor-pointer shrink-0 tabular-nums"
+                >
+                  Return to v{asset.currentVersionNumber}
+                </button>
+              </div>
+            )}
+
+            {complianceTab === 'review' && (
+              <>
+                <RedlineCanvas
+                  asset={asset}
+                  version={selectedVersion}
+                  isCurrentVersion={isCurrentVersion}
+                  findings={findingsForVersion}
+                  activeFindingId={activeFindingId}
+                  onSelectFinding={setActiveFindingId}
+                  isEditingDraft={isEditingDraft}
+                  workingDraft={workingDraft}
+                  draftDirty={draftDirty}
+                  onStartEditDraft={() => {
+                    setWorkingDraft(selectedVersion.canonicalText);
+                    setIsEditingDraft(true);
+                  }}
+                  onWorkingDraftChange={setWorkingDraft}
+                  onDiscardDraft={() => {
+                    setWorkingDraft(selectedVersion.canonicalText);
+                    setIsEditingDraft(false);
+                  }}
+                  savingVersion={savingVersion}
+                  onSaveNewVersion={handleSaveNewVersion}
+                  runningAiScan={runningAiScan}
+                  onRunDeepAiScan={handleRunDeepAiScan}
+                />
+
+                <FindingsRail
+                  asset={asset}
+                  version={selectedVersion}
+                  isCurrentVersion={isCurrentVersion}
+                  findings={findingsForVersion}
+                  disclosures={disclosures}
+                  activeFindingId={activeFindingId}
+                  onSelectFinding={setActiveFindingId}
+                  onApplySuggestedFix={handleApplySuggestedFix}
+                  onInsertDisclosure={handleInsertDisclosure}
+                  onAddComment={handleAddCommentForFinding}
+                  onRequestDismiss={setDismissModalFinding}
+                  liveScanPreview={liveScanPreview}
+                  onClearLiveScanPreview={() => setLiveScanPreview(null)}
+                  variant="compliance"
+                />
+
+                {/* Quiet Footer Link to Details & Audit Sheet */}
+                <div className="pt-4 border-t border-line-subtle flex items-center justify-between gap-3 text-xs text-ink-tertiary">
+                  <span className="tabular-nums">
+                    {asset.assetCode} · v{selectedVersion.versionNumber} ·{' '}
+                    {detail.comments.length} comment
+                    {detail.comments.length === 1 ? '' : 's'} ·{' '}
+                    {detail.auditEvents.length} audit event
+                    {detail.auditEvents.length === 1 ? '' : 's'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailsSheetTab('audit');
+                      setDetailsSheetOpen(true);
+                    }}
+                    className="font-medium text-ink-secondary hover:text-ink transition-colors duration-100 cursor-pointer"
+                  >
+                    Details &amp; Audit
+                  </button>
+                </div>
+              </>
+            )}
+
+            {complianceTab === 'changes' && (
               <DeltaDiffView
                 deltaDiff={detail.deltaDiff}
                 versions={detail.versions}
-                onViewedDeltaDiff={handleViewedDeltaDiff}
+                allFindings={detail.findings}
               />
-            </TabsContent>
-          </Tabs>
-        </section>
+            )}
 
-        {/* RIGHT PANE (42%): Findings (N) | Comments | Precedents & Audit */}
-        <aside
-          aria-label="Compliance inspector"
-          className="p-4 lg:p-5 bg-[#F8FAFC]/70 min-w-0 max-w-full overflow-x-hidden"
-        >
-          <Tabs
-            value={rightTab}
-            onValueChange={(val) =>
-              setRightTab(val as 'findings' | 'comments' | 'precedents')
-            }
-          >
-            <TabsList className="mb-4 gap-2.5 max-w-full">
-              <TabsTrigger
-                value="findings"
-                badge={openFindingsCount}
-                className="text-xs px-0.5 whitespace-nowrap"
-              >
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                Findings
-              </TabsTrigger>
-              <TabsTrigger
-                value="comments"
-                badge={detail.comments.length || undefined}
-                className="text-xs px-0.5 whitespace-nowrap"
-              >
-                <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-                Comments
-              </TabsTrigger>
-              <TabsTrigger
-                value="precedents"
-                badge={detail.precedents.length || undefined}
-                className="text-xs px-0.5 whitespace-nowrap"
-              >
-                <BookMarked className="h-3.5 w-3.5 shrink-0" />
-                Precedents &amp; Audit
-              </TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="findings">
-              <FindingsRail
-                asset={detail.asset}
+            {complianceTab === 'preview' && (
+              <ChannelPreview
+                asset={asset}
                 version={selectedVersion}
-                isCurrentVersion={isCurrentVersion}
-                findings={findingsForVersion}
-                disclosures={disclosures}
-                activeFindingId={activeFindingId}
-                onSelectFinding={(id) => {
-                  setActiveFindingId(id);
-                  if (leftTab !== 'redline' && !isEditingDraft) {
-                    setLeftTab('redline');
-                  }
-                }}
-                onApplySuggestedFix={handleApplySuggestedFix}
-                onInsertDisclosure={handleInsertDisclosure}
-                onRequestDismiss={(finding) => setDismissModalFinding(finding)}
-                liveScanPreview={liveScanPreview}
-                onClearLiveScanPreview={() => setLiveScanPreview(null)}
+                liveText={
+                  isEditingDraft ? workingDraft : selectedVersion.canonicalText
+                }
+                isDraftPreview={isEditingDraft}
               />
-            </TabsContent>
-
-            <TabsContent value="comments">
-              <CommentsChecklistTab
-                detail={detail}
-                selectedVersion={selectedVersion}
-                findingsForVersion={findingsForVersion}
-                attestations={attestations}
-                onAttestationsChange={setAttestations}
-                onCommentAdded={fetchDetail}
-              />
-            </TabsContent>
-
-            <TabsContent value="precedents">
-              <PrecedentsAuditTab
-                detail={detail}
-                selectedVersion={selectedVersion}
-                isCurrentVersion={isCurrentVersion}
-                onReusePrecedent={handleReusePrecedent}
-              />
-            </TabsContent>
-          </Tabs>
-        </aside>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Override Friction Gate Modal */}
+      {/* Details & Audit Slide-Over Sheet */}
+      <Sheet open={detailsSheetOpen} onOpenChange={setDetailsSheetOpen}>
+        <SheetContent width="md">
+          <SheetHeader>
+            <SheetTitle>Details &amp; Audit</SheetTitle>
+            <SheetDescription className="tabular-nums">
+              {asset.assetCode} · v{selectedVersion.versionNumber}
+            </SheetDescription>
+          </SheetHeader>
+          <SheetBody className="space-y-4">
+            <Tabs
+              value={detailsSheetTab}
+              onValueChange={(v) =>
+                setDetailsSheetTab(v as 'comments' | 'audit')
+              }
+            >
+              <TabsList className="mb-4">
+                <TabsTrigger
+                  value="comments"
+                  badge={
+                    detail.comments.length > 0
+                      ? detail.comments.length
+                      : undefined
+                  }
+                >
+                  Comments &amp; Checklist
+                </TabsTrigger>
+                <TabsTrigger value="audit">
+                  Precedents &amp; Audit
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="comments">
+                <CommentsChecklistTab
+                  detail={detail}
+                  selectedVersion={selectedVersion}
+                  findingsForVersion={findingsForVersion}
+                  attestations={attestations}
+                  onAttestationsChange={setAttestations}
+                  onCommentAdded={notifyMutated}
+                  prefillQuote={commentPrefillQuote}
+                />
+              </TabsContent>
+
+              <TabsContent value="audit">
+                <PrecedentsAuditTab
+                  detail={detail}
+                  selectedVersion={selectedVersion}
+                  isCurrentVersion={isCurrentVersion}
+                  onReusePrecedent={handleReusePrecedent}
+                />
+              </TabsContent>
+            </Tabs>
+          </SheetBody>
+        </SheetContent>
+      </Sheet>
+
+      {/* Override Friction Modal (Radix Dialog) */}
       <OverrideFrictionModal
         finding={dismissModalFinding}
         onClose={() => setDismissModalFinding(null)}
-        onDismissed={async () => {
-          await Promise.all([fetchDetail(), refreshWorkspaceCounts()]);
-          bumpWorkspaceRevision();
-        }}
+        onDismissed={notifyMutated}
       />
     </div>
   );

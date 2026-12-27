@@ -88,8 +88,8 @@ export function TabsList({
       className={cn(
         'inline-flex items-center',
         variant === 'underline'
-          ? 'border-b border-[#E2E8F0] gap-4 w-full'
-          : 'bg-[#F1F5F9] p-0.5 rounded-md border border-[#E2E8F0] gap-0.5',
+          ? 'border-b border-line gap-5 w-full'
+          : 'bg-surface-subtle p-0.5 rounded-md border border-line gap-0.5',
         className,
       )}
       {...props}
@@ -126,20 +126,20 @@ export function TabsTrigger({
       disabled={disabled}
       onClick={() => setValue(value)}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer select-none',
+        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-100 ease-out cursor-pointer select-none',
         'disabled:opacity-50 disabled:pointer-events-none',
         variant === 'underline'
           ? cn(
               'pb-2.5 pt-1 text-[13px] font-medium border-b-2 -mb-px',
               isActive
-                ? 'border-[#0F172A] text-[#0F172A]'
-                : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:border-[#CBD5E1]',
+                ? 'border-ink text-ink'
+                : 'border-transparent text-ink-tertiary hover:text-ink hover:border-line-strong',
             )
           : cn(
-              'px-2.5 py-1 text-xs font-medium rounded-[5px]',
+              'px-2.5 py-1 text-xs font-medium rounded-[5px] border',
               isActive
-                ? 'bg-white text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                : 'text-[#64748B] hover:text-[#0F172A]',
+                ? 'bg-surface text-ink border-line'
+                : 'bg-transparent text-ink-secondary border-transparent hover:text-ink',
             ),
         className,
       )}
@@ -149,10 +149,8 @@ export function TabsTrigger({
       {badge !== undefined && badge !== null && (
         <span
           className={cn(
-            'inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10.5px] font-mono rounded-full tabular-nums',
-            isActive
-              ? 'bg-[#0F172A] text-white'
-              : 'bg-[#E2E8F0]/80 text-[#475569]',
+            'text-[11px] font-medium tabular-nums',
+            isActive ? 'text-ink-secondary' : 'text-ink-tertiary',
           )}
         >
           {badge}

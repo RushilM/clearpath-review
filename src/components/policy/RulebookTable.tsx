@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { Plus, Search, ShieldCheck } from 'lucide-react';
+import { toast } from 'sonner';
+import { Plus, Search } from 'lucide-react';
 import {
   CHANNEL_LABELS,
   CHANNEL_VALUES,
@@ -17,14 +18,9 @@ import {
   type Severity,
 } from '@/lib/domain/enums';
 import type { RuleDTO } from '@/lib/domain/types';
+import { cn } from '@/lib/utils';
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  ChannelBadge,
   Dialog,
   DialogBody,
   DialogContent,
@@ -34,12 +30,11 @@ import {
   DialogTitle,
   FieldLabel,
   Input,
-  ProductBadge,
   Select,
-  SeverityBadge,
+  StatusDot,
   Switch,
   Textarea,
-  useToast,
+  getSeverityDotTone,
 } from '@/components/ui';
 import { useWorkspace } from '@/components/shell';
 
@@ -50,13 +45,29 @@ interface RulebookTableProps {
   onRulesChanged: () => Promise<void>;
 }
 
+function formatRuleScope(rule: RuleDTO): string {
+  const products = rule.products.includes('ALL')
+    ? 'All products'
+    : rule.products
+        .map((p) => (p === 'ALL' ? 'All products' : PRODUCT_LABELS[p]))
+        .join(', ');
+  const channels = rule.channels.includes('ALL')
+    ? 'All channels'
+    : rule.channels
+        .map((c) => (c === 'ALL' ? 'All channels' : CHANNEL_LABELS[c]))
+        .join(', ');
+  if (products === 'All products' && channels === 'All channels') {
+    return 'All products & channels';
+  }
+  return `${products} · ${channels}`;
+}
+
 export function RulebookTable({
   rules,
   loading,
   canEdit,
   onRulesChanged,
 }: RulebookTableProps) {
-  const { toast } = useToast();
   const { actorName, actorRole } = useWorkspace();
 
   const [search, setSearch] = React.useState('');
@@ -68,7 +79,7 @@ export function RulebookTable({
     null,
   );
 
-  // Add Custom Rule Dialog State
+  // Add Rule Dialog State
   const [addOpen, setAddOpen] = React.useState(false);
   const [savingCustom, setSavingCustom] = React.useState(false);
   const [customName, setCustomName] = React.useState('');
@@ -80,7 +91,7 @@ export function RulebookTable({
   );
   const [customSeverity, setCustomSeverity] = React.useState<Severity>('HIGH');
   const [customCitation, setCustomCitation] = React.useState(
-    'ClearPath Internal Brand & Marketing Policy § 4.2',
+    'ClearPath Internal Marketing Policy § 4.2',
   );
   const [customPattern, setCustomPattern] = React.useState('');
   const [customIsRegex, setCustomIsRegex] = React.useState(false);
@@ -127,21 +138,16 @@ export function RulebookTable({
         throw new Error(body.error || `HTTP ${res.status}`);
       }
       await onRulesChanged();
-      toast({
-        title: `Updated ${rule.id}`,
+      toast.success(`Updated ${rule.id}`, {
         description:
           patch.isActive !== undefined
-            ? `Rule ${patch.isActive ? 'enabled' : 'disabled'} immediately for all live scans.`
-            : `Severity changed to ${patch.severity}.`,
-        variant: 'success',
-        durationMs: 2500,
+            ? `Rule ${patch.isActive ? 'enabled' : 'disabled'} for live compliance scans.`
+            : `Severity updated to ${patch.severity ? SEVERITY_LABELS[patch.severity] : ''}.`,
       });
     } catch (err) {
-      toast({
-        title: `Failed to update ${rule.id}`,
+      toast.error(`Could not update ${rule.id}`, {
         description:
           err instanceof Error ? err.message : 'Unable to save rule change.',
-        variant: 'error',
       });
     } finally {
       setMutatingRuleId(null);
@@ -151,10 +157,8 @@ export function RulebookTable({
   const handleCreateCustomRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim() || !customPattern.trim() || !customCitation.trim()) {
-      toast({
-        title: 'Missing required fields',
-        description: 'Name, Statutory/Policy Citation, and Match Phrase/Regex are required.',
-        variant: 'warning',
+      toast.warning('Missing required fields', {
+        description: 'Rule name, citation, and match pattern are required.',
       });
       return;
     }
@@ -163,10 +167,8 @@ export function RulebookTable({
       try {
         new RegExp(customPattern.trim(), 'i');
       } catch {
-        toast({
-          title: 'Invalid regular expression',
-          description: 'Check your regex syntax or toggle Regex mode off for exact phrase matching.',
-          variant: 'error',
+        toast.error('Invalid regular expression', {
+          description: 'Check your syntax or turn off regex mode for phrase matching.',
         });
         return;
       }
@@ -212,18 +214,13 @@ export function RulebookTable({
       setCustomSuggestedFix('');
       await onRulesChanged();
 
-      toast({
-        title: 'Custom ClearPath rule created',
-        description:
-          'Rule is active immediately across Pre-Flight, Queue, and Affiliate scans.',
-        variant: 'success',
+      toast.success('Custom rule created', {
+        description: 'Active immediately across pre-flight, queue, and partner scans.',
       });
     } catch (err) {
-      toast({
-        title: 'Could not create custom rule',
+      toast.error('Could not create rule', {
         description:
-          err instanceof Error ? err.message : 'Failed to save rule.',
-        variant: 'error',
+          err instanceof Error ? err.message : 'Failed to save custom rule.',
       });
     } finally {
       setSavingCustom(false);
@@ -231,159 +228,178 @@ export function RulebookTable({
   };
 
   return (
-    <Card>
-      <CardHeader className="py-3 flex-wrap">
-        <div>
-          <CardTitle>
-            ClearPath Deterministic Policy Rulebook ({rules.length} Rules)
-          </CardTitle>
-          <p className="text-xs text-[#64748B] mt-0.5">
-            Every rule binds to verbatim late-2026 non-bank consumer finance
-            citations. Changes take effect immediately on all Pre-Flight and
-            Queue scans.
-          </p>
-        </div>
+    <div className="space-y-4">
+      {/* Quiet Filter Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+          <div className="relative flex-1 min-w-[220px] max-w-xs">
+            <Search
+              className="h-3.5 w-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search rules or citations..."
+              className="pl-8"
+              aria-label="Search compliance rules"
+            />
+          </div>
 
-        {canEdit && (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setAddOpen(true)}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Custom Rule
-          </Button>
-        )}
-      </CardHeader>
-
-      {/* Filter Bar */}
-      <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-[220px] max-w-sm">
-          <Search className="h-3.5 w-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search rule ID, statute, or keyword..."
-            className="pl-8 h-8 text-xs"
-          />
-        </div>
-
-        <div className="w-56">
-          <Select
-            aria-label="Filter by rule domain"
-            value={domainFilter}
-            onChange={(e) => setDomainFilter(e.target.value)}
-            className="h-8 text-xs"
-          >
-            <option value="ALL">All Regulatory Domains</option>
-            {RULE_DOMAIN_VALUES.map((dom) => (
-              <option key={dom} value={dom}>
-                {RULE_DOMAIN_LABELS[dom]}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="inline-flex items-center bg-[#F1F5F9] p-0.5 rounded-md border border-[#E2E8F0]">
-          {(['ALL', 'ACTIVE', 'DISABLED', 'CUSTOM'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setStatusFilter(tab)}
-              className={
-                statusFilter === tab
-                  ? 'px-2.5 py-1 text-[11px] font-medium rounded-[5px] bg-white text-[#0F172A] shadow-xs cursor-pointer'
-                  : 'px-2.5 py-1 text-[11px] font-medium rounded-[5px] text-[#64748B] hover:text-[#0F172A] cursor-pointer'
-              }
+          <div className="w-52">
+            <Select
+              aria-label="Filter by regulatory domain"
+              value={domainFilter}
+              onChange={(e) => setDomainFilter(e.target.value)}
             >
-              {tab === 'ALL'
-                ? 'All'
-                : tab === 'ACTIVE'
-                  ? 'Active'
-                  : tab === 'DISABLED'
-                    ? 'Disabled'
-                    : 'Custom'}
-            </button>
-          ))}
+              <option value="ALL">All domains</option>
+              {RULE_DOMAIN_VALUES.map((dom) => (
+                <option key={dom} value={dom}>
+                  {RULE_DOMAIN_LABELS[dom]}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div className="inline-flex items-center bg-surface-subtle p-0.5 rounded-md border border-line">
+            {(['ALL', 'ACTIVE', 'DISABLED', 'CUSTOM'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setStatusFilter(tab)}
+                className={cn(
+                  'px-2.5 py-1 text-xs font-medium rounded-[5px] transition-colors duration-100 cursor-pointer',
+                  statusFilter === tab
+                    ? 'bg-surface text-ink border border-line'
+                    : 'text-ink-secondary border border-transparent hover:text-ink',
+                )}
+              >
+                {tab === 'ALL'
+                  ? 'All'
+                  : tab === 'ACTIVE'
+                    ? 'Active'
+                    : tab === 'DISABLED'
+                      ? 'Disabled'
+                      : 'Custom'}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <span className="ml-auto font-mono text-[11px] text-[#64748B] tabular-nums">
-          {filteredRules.length} of {rules.length} shown
-        </span>
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-xs text-ink-tertiary tabular-nums">
+            {filteredRules.length} of {rules.length} rules
+          </span>
+          {canEdit && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setAddOpen(true)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Rule
+            </Button>
+          )}
+        </div>
       </div>
 
-      {loading ? (
-        <CardContent className="py-10 text-center text-xs text-[#64748B]">
-          Loading ClearPath policy rulebook...
-        </CardContent>
-      ) : filteredRules.length === 0 ? (
-        <CardContent className="py-10 text-center text-xs text-[#64748B]">
-          No rules match your current search or domain filter.
-        </CardContent>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                <th className="py-2.5 px-4">Rule ID &amp; Policy Name</th>
-                <th className="py-2.5 px-3">Scope</th>
-                <th className="py-2.5 px-3">Verbatim Statutory Citation</th>
-                <th className="py-2.5 px-3">Severity</th>
-                <th className="py-2.5 px-4 text-right">Enabled</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1F5F9] text-xs">
-              {filteredRules.map((rule) => (
-                <tr
-                  key={rule.id}
-                  className={
-                    rule.isActive
-                      ? 'hover:bg-[#F8FAFC]'
-                      : 'bg-[#F8FAFC]/60 opacity-65'
-                  }
-                >
-                  <td className="py-3 px-4 max-w-[360px]">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <Badge tone="slate" size="xs" mono>
-                        {rule.id}
-                      </Badge>
-                      <Badge tone="neutral" size="xs">
+      {/* Hairline Rulebook Table */}
+      <div className="rounded-lg border border-line bg-surface overflow-hidden">
+        {loading ? (
+          <div className="p-6 space-y-2.5">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div
+                key={i}
+                className="h-12 rounded-md bg-canvas animate-pulse"
+              />
+            ))}
+          </div>
+        ) : filteredRules.length === 0 ? (
+          <div className="py-12 px-6 text-center text-xs text-ink-tertiary">
+            No rules match your current search or filters.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-line bg-canvas">
+                  <th
+                    scope="col"
+                    className="py-2.5 px-4 text-xs font-medium text-ink-tertiary"
+                  >
+                    Rule
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-2.5 px-4 text-xs font-medium text-ink-tertiary"
+                  >
+                    Citation
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-2.5 px-4 text-xs font-medium text-ink-tertiary"
+                  >
+                    Scope
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-2.5 px-4 text-xs font-medium text-ink-tertiary w-32"
+                  >
+                    Severity
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-2.5 px-4 text-xs font-medium text-ink-tertiary text-right w-24"
+                  >
+                    Active
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line-subtle text-xs">
+                {filteredRules.map((rule) => (
+                  <tr
+                    key={rule.id}
+                    className={cn(
+                      'transition-colors duration-100',
+                      rule.isActive
+                        ? 'hover:bg-canvas'
+                        : 'bg-canvas/70 opacity-60',
+                    )}
+                  >
+                    <td className="py-3.5 px-4 max-w-[380px]">
+                      <div className="flex items-baseline gap-2 flex-wrap">
+                        <span className="text-[13px] font-medium text-ink">
+                          {rule.name}
+                        </span>
+                        <span className="text-[11px] text-ink-tertiary tabular-nums">
+                          {rule.id}
+                        </span>
+                        {!rule.isSystem && (
+                          <span className="text-[11px] text-info-text font-medium">
+                            Custom
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-ink-secondary mt-0.5 leading-relaxed">
+                        {rule.description}
+                      </p>
+                    </td>
+
+                    <td className="py-3.5 px-4 text-ink-secondary max-w-[230px]">
+                      <div className="leading-snug">
+                        {rule.statutoryCitation}
+                      </div>
+                      <div className="text-[11px] text-ink-tertiary mt-0.5">
                         {RULE_DOMAIN_LABELS[rule.domain]}
-                      </Badge>
-                      {!rule.isSystem && (
-                        <Badge tone="blue" size="xs">
-                          Custom
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="font-semibold text-[#0F172A] mt-1">
-                      {rule.name}
-                    </div>
-                    <p className="text-[11.5px] text-[#64748B] mt-0.5 leading-snug">
-                      {rule.description}
-                    </p>
-                  </td>
+                      </div>
+                    </td>
 
-                  <td className="py-3 px-3">
-                    <div className="flex flex-wrap gap-1 max-w-[170px]">
-                      {rule.products.map((p) => (
-                        <ProductBadge key={p} product={p} />
-                      ))}
-                      {rule.channels.map((c) => (
-                        <ChannelBadge key={c} channel={c} />
-                      ))}
-                    </div>
-                  </td>
+                    <td className="py-3.5 px-4 text-ink-secondary max-w-[180px]">
+                      {formatRuleScope(rule)}
+                    </td>
 
-                  <td className="py-3 px-3 max-w-[240px]">
-                    <div className="font-mono text-[11px] text-[#334155] leading-snug">
-                      {rule.statutoryCitation}
-                    </div>
-                  </td>
-
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    {canEdit ? (
-                      <div className="w-32">
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      {canEdit ? (
                         <Select
                           aria-label={`Severity for ${rule.id}`}
                           value={rule.severity}
@@ -393,7 +409,7 @@ export function RulebookTable({
                               severity: e.target.value as Severity,
                             })
                           }
-                          className="h-7 text-xs"
+                          className="h-7 text-xs w-28"
                         >
                           {SEVERITY_VALUES.map((sev) => (
                             <option key={sev} value={sev}>
@@ -401,44 +417,50 @@ export function RulebookTable({
                             </option>
                           ))}
                         </Select>
-                      </div>
-                    ) : (
-                      <SeverityBadge severity={rule.severity} size="xs" />
-                    )}
-                  </td>
+                      ) : (
+                        <StatusDot
+                          tone={getSeverityDotTone(rule.severity)}
+                          label={SEVERITY_LABELS[rule.severity]}
+                        />
+                      )}
+                    </td>
 
-                  <td className="py-3 px-4 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center justify-end">
-                      <Switch
-                        checked={rule.isActive}
-                        disabled={!canEdit || mutatingRuleId === rule.id}
-                        tone="emerald"
-                        size="sm"
-                        aria-label={`Toggle ${rule.id}`}
-                        onCheckedChange={(checked) =>
-                          void patchRule(rule, { isActive: checked })
-                        }
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      {canEdit ? (
+                        <div className="inline-flex items-center justify-end">
+                          <Switch
+                            checked={rule.isActive}
+                            disabled={mutatingRuleId === rule.id}
+                            tone="primary"
+                            size="sm"
+                            aria-label={`Toggle ${rule.id}`}
+                            onCheckedChange={(checked) =>
+                              void patchRule(rule, { isActive: checked })
+                            }
+                          />
+                        </div>
+                      ) : (
+                        <span className="text-xs text-ink-tertiary">
+                          {rule.isActive ? 'Enabled' : 'Disabled'}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
-      {/* Lightweight + Add Custom Rule Dialog */}
+      {/* Add Custom Rule Dialog */}
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent size="md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[#0F172A]" />
-              Add Custom ClearPath Compliance Rule
-            </DialogTitle>
+            <DialogTitle>Add custom policy rule</DialogTitle>
             <DialogDescription>
-              Custom phrase or regex guardrails execute inside the deterministic
-              &lt;50ms engine immediately upon saving.
+              Custom phrase or regex checks execute inside ClearPath&apos;s
+              deterministic engine immediately after saving.
             </DialogDescription>
           </DialogHeader>
 
@@ -446,13 +468,13 @@ export function RulebookTable({
             <DialogBody className="space-y-3.5">
               <div>
                 <FieldLabel htmlFor="cr-name" required>
-                  Rule Name
+                  Rule name
                 </FieldLabel>
                 <Input
                   id="cr-name"
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
-                  placeholder="e.g., Prohibited 'Risk-Free' Lending Claim"
+                  placeholder="e.g., Prohibited risk-free lending claim"
                 />
               </div>
 
@@ -466,7 +488,7 @@ export function RulebookTable({
                       setCustomProduct(e.target.value as Product | 'ALL')
                     }
                   >
-                    <option value="ALL">All Products</option>
+                    <option value="ALL">All products</option>
                     {PRODUCT_VALUES.map((p) => (
                       <option key={p} value={p}>
                         {PRODUCT_LABELS[p]}
@@ -484,7 +506,7 @@ export function RulebookTable({
                       setCustomChannel(e.target.value as Channel | 'ALL')
                     }
                   >
-                    <option value="ALL">All Channels</option>
+                    <option value="ALL">All channels</option>
                     {CHANNEL_VALUES.map((c) => (
                       <option key={c} value={c}>
                         {CHANNEL_LABELS[c]}
@@ -513,27 +535,26 @@ export function RulebookTable({
 
               <div>
                 <FieldLabel htmlFor="cr-citation" required>
-                  Statutory or Internal Policy Citation
+                  Statutory or policy citation
                 </FieldLabel>
                 <Input
                   id="cr-citation"
                   value={customCitation}
                   onChange={(e) => setCustomCitation(e.target.value)}
-                  className="font-mono text-xs"
                 />
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <FieldLabel htmlFor="cr-pattern" required className="mb-0">
-                    Match Phrase or Regex Pattern
+                    Match phrase or regex
                   </FieldLabel>
                   <Switch
                     checked={customIsRegex}
                     onCheckedChange={setCustomIsRegex}
                     size="sm"
-                    tone="blue"
-                    label="Regex Mode"
+                    tone="primary"
+                    label="Regex mode"
                   />
                 </div>
                 <Input
@@ -551,7 +572,7 @@ export function RulebookTable({
 
               <div>
                 <FieldLabel htmlFor="cr-desc">
-                  Compliance Rationale / Explanation
+                  Compliance explanation
                 </FieldLabel>
                 <Textarea
                   id="cr-desc"
@@ -565,7 +586,7 @@ export function RulebookTable({
 
               <div>
                 <FieldLabel htmlFor="cr-fix">
-                  Suggested Compliant Rewrite (1-Click Fix)
+                  Suggested compliant rewrite
                 </FieldLabel>
                 <Input
                   id="cr-fix"
@@ -590,12 +611,12 @@ export function RulebookTable({
                 size="sm"
                 loading={savingCustom}
               >
-                Save &amp; Activate Rule
+                Save rule
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
-    </Card>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
-import { ReviewQueueClient } from '@/components/queue/ReviewQueueClient';
+import { ComplianceInboxClient } from '@/components/queue/ComplianceInboxClient';
 
-export default function ReviewQueuePage() {
-  return <ReviewQueueClient />;
+export default function ComplianceInboxPage() {
+  return <ComplianceInboxClient />;
 }

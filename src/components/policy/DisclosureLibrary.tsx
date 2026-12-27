@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { Check, Copy, Lock, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import { Check, Copy, Search } from 'lucide-react';
 import {
   CHANNEL_LABELS,
   CHANNEL_VALUES,
@@ -11,23 +12,14 @@ import {
   type Product,
 } from '@/lib/domain/enums';
 import type { DisclosureSnippetDTO } from '@/lib/domain/types';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  ChannelBadge,
-  Input,
-  ProductBadge,
-  Select,
-  useToast,
-} from '@/components/ui';
+import { Button, Input, Select } from '@/components/ui';
+
+type SyncedDisclosureDTO = DisclosureSnippetDTO & {
+  rateCardVersion?: number;
+};
 
 interface DisclosureLibraryProps {
-  disclosures: DisclosureSnippetDTO[];
+  disclosures: SyncedDisclosureDTO[];
   loading: boolean;
 }
 
@@ -35,7 +27,6 @@ export function DisclosureLibrary({
   disclosures,
   loading,
 }: DisclosureLibraryProps) {
-  const { toast } = useToast();
   const [search, setSearch] = React.useState('');
   const [productFilter, setProductFilter] = React.useState<Product | 'ALL'>(
     'ALL',
@@ -81,7 +72,7 @@ export function DisclosureLibrary({
     });
   }, [disclosures, search, productFilter, channelFilter]);
 
-  const handleCopy = async (snippet: DisclosureSnippetDTO) => {
+  const handleCopy = async (snippet: SyncedDisclosureDTO) => {
     try {
       await navigator.clipboard.writeText(snippet.body);
       setCopiedId(snippet.id);
@@ -92,170 +83,154 @@ export function DisclosureLibrary({
         setCopiedId((curr) => (curr === snippet.id ? null : curr));
         copyTimerRef.current = null;
       }, 2000);
-      toast({
-        title: `Copied ${snippet.id}`,
-        description: `Verbatim disclosure "${snippet.title}" copied to clipboard.`,
-        variant: 'success',
-        durationMs: 2200,
+      toast.success(`Copied ${snippet.title}`, {
+        description: 'Live-synced verbatim disclosure copied to clipboard.',
       });
     } catch {
-      toast({
-        title: 'Clipboard unavailable',
+      toast.warning('Clipboard unavailable', {
         description: 'Select and copy the disclosure text manually.',
-        variant: 'warning',
       });
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* Filter Toolbar */}
-      <Card>
-        <CardContent className="py-3 px-4 flex flex-wrap items-center gap-2.5 bg-[#F8FAFC] rounded-lg">
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
-            <Search className="h-3.5 w-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search disclosure ID, clause, or statute..."
-              className="pl-8 h-8 text-xs"
-            />
-          </div>
+      {/* Quiet Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[220px] max-w-xs">
+          <Search
+            className="h-3.5 w-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search disclosures or statutes..."
+            className="pl-8"
+            aria-label="Search approved disclosures"
+          />
+        </div>
 
-          <div className="w-44">
-            <Select
-              aria-label="Filter by product"
-              value={productFilter}
-              onChange={(e) =>
-                setProductFilter(e.target.value as Product | 'ALL')
-              }
-              className="h-8 text-xs"
-            >
-              <option value="ALL">All Products</option>
-              {PRODUCT_VALUES.map((p) => (
-                <option key={p} value={p}>
-                  {PRODUCT_LABELS[p]}
-                </option>
-              ))}
-            </Select>
-          </div>
+        <div className="w-44">
+          <Select
+            aria-label="Filter by product"
+            value={productFilter}
+            onChange={(e) =>
+              setProductFilter(e.target.value as Product | 'ALL')
+            }
+          >
+            <option value="ALL">All products</option>
+            {PRODUCT_VALUES.map((p) => (
+              <option key={p} value={p}>
+                {PRODUCT_LABELS[p]}
+              </option>
+            ))}
+          </Select>
+        </div>
 
-          <div className="w-44">
-            <Select
-              aria-label="Filter by channel"
-              value={channelFilter}
-              onChange={(e) =>
-                setChannelFilter(e.target.value as Channel | 'ALL')
-              }
-              className="h-8 text-xs"
-            >
-              <option value="ALL">All Channels</option>
-              {CHANNEL_VALUES.map((c) => (
-                <option key={c} value={c}>
-                  {CHANNEL_LABELS[c]}
-                </option>
-              ))}
-            </Select>
-          </div>
+        <div className="w-44">
+          <Select
+            aria-label="Filter by channel"
+            value={channelFilter}
+            onChange={(e) =>
+              setChannelFilter(e.target.value as Channel | 'ALL')
+            }
+          >
+            <option value="ALL">All channels</option>
+            {CHANNEL_VALUES.map((c) => (
+              <option key={c} value={c}>
+                {CHANNEL_LABELS[c]}
+              </option>
+            ))}
+          </Select>
+        </div>
 
-          <span className="ml-auto font-mono text-[11px] text-[#64748B] tabular-nums">
-            {filtered.length} approved snippet
-            {filtered.length === 1 ? '' : 's'}
-          </span>
-        </CardContent>
-      </Card>
+        <span className="ml-auto text-xs text-ink-tertiary tabular-nums">
+          {filtered.length} disclosure{filtered.length === 1 ? '' : 's'}
+        </span>
+      </div>
 
       {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="space-y-3">
           {[1, 2, 3, 4].map((k) => (
             <div
               key={k}
-              className="h-44 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] animate-pulse"
+              className="h-32 rounded-lg border border-line bg-canvas animate-pulse"
             />
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center text-xs text-[#64748B]">
-            No approved disclosure snippets match your filters.
-          </CardContent>
-        </Card>
+        <div className="rounded-lg border border-line bg-surface py-12 text-center text-xs text-ink-tertiary">
+          No approved disclosures match your filters.
+        </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filtered.map((snippet) => (
-            <Card key={snippet.id} className="flex flex-col">
-              <CardHeader className="py-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <Badge tone="slate" size="xs" mono>
-                      {snippet.id}
-                    </Badge>
-                    <ProductBadge product={snippet.product} />
-                    <ChannelBadge channel={snippet.channel} />
-                    {snippet.isLocked && (
-                      <Badge tone="emerald" size="xs">
-                        <Lock className="h-2.5 w-2.5" />
-                        Locked v{snippet.version}
-                      </Badge>
+        <div className="divide-y divide-line border border-line rounded-lg bg-surface overflow-hidden">
+          {filtered.map((snippet) => {
+            const productLabel =
+              snippet.product === 'ALL'
+                ? 'All products'
+                : PRODUCT_LABELS[snippet.product];
+            const channelLabel =
+              snippet.channel === 'ALL'
+                ? 'All channels'
+                : CHANNEL_LABELS[snippet.channel];
+
+            return (
+              <article key={snippet.id} className="p-5 space-y-3">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <h3 className="text-[14px] font-semibold text-ink">
+                        {snippet.title}
+                      </h3>
+                      <span className="text-xs text-ink-tertiary tabular-nums">
+                        {snippet.id}
+                      </span>
+                    </div>
+                    <p className="text-xs text-ink-tertiary">
+                      {snippet.statutoryBasis} · {productLabel} · {channelLabel}
+                      {snippet.rateCardVersion
+                        ? ` · Synced with Rate Card v${snippet.rateCardVersion}`
+                        : ''}
+                    </p>
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => void handleCopy(snippet)}
+                    className="shrink-0"
+                  >
+                    {copiedId === snippet.id ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-success" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5 text-ink-tertiary" />
+                        Copy
+                      </>
                     )}
-                  </div>
-                  <CardTitle className="truncate">{snippet.title}</CardTitle>
-                  <div className="font-mono text-[10.5px] text-[#64748B]">
-                    {snippet.statutoryBasis}
-                  </div>
+                  </Button>
                 </div>
 
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => void handleCopy(snippet)}
-                  className="shrink-0"
-                >
-                  {copiedId === snippet.id ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-[#059669]" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy
-                    </>
-                  )}
-                </Button>
-              </CardHeader>
-
-              <CardContent className="flex-1 space-y-2.5">
-                <p className="text-xs text-[#1E293B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 leading-relaxed">
+                <p className="text-[13px] text-ink bg-canvas border border-line-subtle rounded-md p-3.5 leading-relaxed">
                   {snippet.body}
                 </p>
 
-                {snippet.requiredTokens.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[10.5px] text-[#64748B] mr-1">
-                      Verified tokens:
-                    </span>
-                    {snippet.requiredTokens.map((tok) => (
-                      <span
-                        key={tok}
-                        className="px-1.5 py-0.5 rounded bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[10px] text-[#334155]"
-                      >
-                        {tok}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-
-              <CardFooter className="py-2 px-4 text-[11px] text-[#64748B]">
-                <span className="font-mono tabular-nums">
-                  Used in {snippet.usageCount ?? 0} active asset
-                  {(snippet.usageCount ?? 0) === 1 ? '' : 's'}
-                </span>
-                <span>Available in Pre-Flight &amp; Workbench</span>
-              </CardFooter>
-            </Card>
-          ))}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-tertiary tabular-nums">
+                  <span>
+                    Used in {snippet.usageCount ?? 0} active placement
+                    {(snippet.usageCount ?? 0) === 1 ? '' : 's'}
+                  </span>
+                  <span>
+                    {snippet.isLocked ? `Locked v${snippet.version}` : `v${snippet.version}`}
+                  </span>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>
